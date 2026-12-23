@@ -99,36 +99,26 @@ class LyricsTest {
         assertTrue(both.lines[1].words.last().end > 12)
     }
 
-    @Test fun `a single tone lights up its own band`() {
-        val out = FloatArray(Spectrum.BANDS)
-        fun loudest(hz: Int): Int {
-            val fft = ByteArray(1024)
-            fft[2 * (hz * 1024 / 48000)] = 100
-            Spectrum.bands(fft, 48000, out)
-            return out.indices.maxBy { out[it] }
+    @Test fun `each range finds only its own beats`() {
+        val live = FloatArray(Spectrum.BANDS)
+        val v = Voices(live)
+        val beats = IntArray(Voices.COUNT)
+        for (n in 0 until 500) { // 8 seconds: bass twice a second, treble four times, a steady middle
+            val was = v.pulse.copyOf()
+            live.fill(.4f)
+            for (i in 0 until Voices.SIZE) {
+                live[i] = if (n % 31 < 6) .9f else .3f
+                live[live.size - 1 - i] = if (n % 16 < 4) .5f else .1f
+            }
+            v.step(.016f, true)
+            if (n > 60) for (k in beats.indices) if (v.pulse[k] > was[k]) beats[k]++
         }
-        val (low, mid, high) = listOf(100, 1000, 8000).map(::loudest)
-        assertTrue("$low $mid $high", low < 8 && mid in 16..22 && high in 29..35)
-        Spectrum.bands(ByteArray(1024), 48000, out)
-        assertTrue(out.all { it == 0f })
-    }
-
-    @Test fun `the ghost repeats the sound a second later and silence stays still`() {
-        val live = FloatArray(1)
-        val v = Versions(live)
-        val ghost = HashMap<Long, Float>()
-        for (t in 0L..4000L step 16) {
-            live[0] = if (t in 496..800) 1f else 0f
-            v.step(t, .016f)
-            ghost[t] = v.all[1][0]
-            if (t < 496) assertTrue(v.all.all { it[0] == 0f })
-            if (t == 496L) assertEquals(1f, v.all[3][0], .01f)   // a hit shows at once
-            if (t == 800L) assertTrue(v.all[3][0] < 1.3f && v.all[2][0] > .3f)
-        }
-        assertEquals(0f, ghost[1440L]!!, 0f)
-        assertEquals(1f, ghost[1520L]!!, 0f)
-        assertEquals(0f, ghost[1840L]!!, 0f)
-        assertTrue(v.all.all { it[0] < .01f })
+        assertEquals("${beats.toList()}", 14f, beats[0].toFloat(), 1f)
+        assertEquals("${beats.toList()}", 27f, beats[3].toFloat(), 1f)
+        assertEquals(0, beats[1] + beats[2])
+        live.fill(0f)
+        repeat(200) { v.step(.016f, true) }
+        assertTrue(v.level.all { it < .01f } && v.pulse.all { it < .01f })
     }
 
     @Test fun `finds the like button and never the opposite`() {
@@ -140,15 +130,66 @@ class LyricsTest {
         assertEquals(LikeButton.LIKED, read("Entfernen", "com.player.REMOVE_FROM_COLLECTION"))
     }
 
-    @Test fun `linear height favours loud sounds and both agree at the top`() {
-        fun level(strength: Int, linear: Float): Float {
-            val fft = ByteArray(1024).also { it[2 * 21] = strength.toByte(); it[2 * 21 + 1] = strength.toByte() }
-            return FloatArray(Spectrum.BANDS).also { Spectrum.bands(fft, 48000, it, linear) }.max()
+    @Test fun `pace compares words around now with the whole song`() {
+        val slow = (0 until 10).joinToString("\n") { "[00:%02d.00]one two three".format(it * 4) }
+        val fast = (0 until 10).joinToString("\n") { "[00:%02d.00]one two three four five six seven eight nine ten".format(40 + it * 2) }
+        val l = LyricsParser.lrc("$slow\n$fast\n[01:00.00]\n[01:30.00]end")!!
+        val (calm, quick, silent) = listOf(18.0, 50.0, 75.0).map { Pace.at(l, it) }
+        assertTrue("$calm $quick", calm < .4f && quick > .7f)
+        assertEquals(0f, silent, 0f)
+    }
+
+    @Test fun `palette finds a cover's colours and keeps words readable`() {
+        fun hue(c: Int) = Palette.hsv(c)[0]
+        val cover = IntArray(1000) { if (it < 600) 0xff1040c0.toInt() else if (it < 900) 0xffd02010.toInt() else -1 }
+        val t = Palette.of(cover)
+        assertEquals(224f, hue(t.a), 12f)
+        assertTrue("${hue(t.b)}", hue(t.b) < 20 || hue(t.b) > 345)
+        assertEquals(0xff1040c0.toInt(), Palette.hsv(0xff1040c0.toInt()).let { (h, s, v) -> Palette.rgb(h, s, v) })
+        // Warmer means more red against blue.
+        fun warmth(c: Int) = (c shr 16 and 255).toFloat() / ((c shr 16 and 255) + (c and 255))
+        for (c in listOf(t.a, t.b, 0xff2d9a4f.toInt(), 0xff606060.toInt()))
+            assertTrue(warmth(Palette.vary(c, 1f, 0f)) > warmth(Palette.vary(c, 0f, 0f)))
+        // Even an all yellow cover stays dark enough for white words.
+        val y = Palette.vary(Palette.of(IntArray(100) { 0xffffee00.toInt() }).a, 1f, 0f)
+        assertTrue((.2126 * (y shr 16 and 255) + .7152 * (y shr 8 and 255) + .0722 * (y and 255)) / 255 < Palette.LIGHTEST + .01)
+        assertTrue(Palette.of(IntArray(100) { 0xff808080.toInt() }).dynamic)
+    }
+
+    @Test fun `a hard song drives the ring and a calm one does not`() {
+        fun drive(level: (Int) -> Float) = Intensity().run {
+            for (n in 0 until 400) step(FloatArray(Spectrum.BANDS) { level(n) }, .025f)
+            value
         }
-        val (log, both, linear) = listOf(0f, .5f, 1f).map { level(15, it) }
-        assertTrue("$log $both $linear", linear < .3f && log > .5f)
-        assertEquals((log + linear) / 2, both, .001f)
-        assertEquals(1f, level(127, 0f), .01f)
-        assertEquals(1f, level(127, 1f), .01f)
+        assertEquals(0f, drive { .45f + .03f * (it / 40 % 2) }, .05f) // slow swells
+        assertTrue(drive { if (it % 8 < 2) .95f else .58f } > .6f) // full, and hitting again and again
+        assertEquals(0f, drive { 0f }, 0f)
+    }
+
+    @Test fun `feels a beat through the sensor but not noise or a moving hand`() {
+        val rnd = java.util.Random(1)
+        fun feel(before: Tremor? = null, shake: (Double) -> Double): Triple<Boolean, Int, Tremor> {
+            val t = Tremor(Spectrum.BANDS, before)
+            var up = false
+            var beats = 0
+            for (n in 0 until 400 * 12) {
+                val s = n / 400.0
+                val noise = { (rnd.nextGaussian() * .02).toFloat() }
+                t.add(1 + (s * 1e9).toLong(), noise(), noise(), 9.81f + shake(s).toFloat() + noise(), .5f)
+                if (s > 4 && t.music) {
+                    val v = t.levels.max()
+                    if (!up && v > .6f) { up = true; beats++ } else if (up && v < .3f) up = false
+                }
+            }
+            return Triple(t.music, beats, t)
+        }
+        repeat(8) { feel { 0.0 }.let { assertTrue(!it.first && it.second == 0) } }
+        assertEquals(false, feel { 3 * Math.sin(it * 12) }.first) // waving it about
+        val song = { s: Double -> .15 * Math.exp(-(s * 2 % 1) * 6) * Math.sin(s * 2 * Math.PI * 90) }
+        val first = feel(null, song)
+        assertTrue(first.first && first.second >= 8) // it needs some seconds to learn the noise
+        val again = feel(first.third, song)
+        assertTrue(again.first)
+        assertEquals(16f, again.second.toFloat(), 2f) // two a second for eight seconds
     }
 }

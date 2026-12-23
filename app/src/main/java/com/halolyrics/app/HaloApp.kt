@@ -19,6 +19,8 @@ class HaloApp : Application() {
 class Theme(
     val name: String, val a: Int, val b: Int, val base: Int, val accent: Int,
     val glow: Int = b, val solid: Boolean = false,
+    /** Its colours are only a start, and [Dynamic] has the real ones. */
+    val dynamic: Boolean = false,
 )
 
 private fun theme(name: String, a: Long, b: Long, base: Long, accent: Long, glow: Long = b) =
@@ -49,6 +51,7 @@ val THEMES = listOf(
     solid("Plum", 0xff35133f, 0xffd353e0, 0xffffdcff),
     solid("Wine", 0xff470f20, 0xffff5277, 0xffffdce3),
     solid("Brown", 0xff3a2417, 0xffff9d4d, 0xffffe9d3),
+    Theme("Dynamic", 0xff3f5bd8.toInt(), 0xffb0459a.toInt(), 0xff0b0d20.toInt(), 0xffe6ebff.toInt(), 0xffff9fe0.toInt(), dynamic = true),
 )
 
 /** What the wake screen can do, one tip for each song. */
@@ -61,6 +64,7 @@ enum class Tip(val text: String) {
     VOLUME("Swipe up or down in the top half for the volume"),
     JUMP("Tap a lyric to jump to it"),
     SCROLL("Swipe the lyrics to look around"),
+    LOCK("Slide the lock to the right so taps can't pause or jump"),
     CLOSE("Swipe up from the song name to close this screen"),
 }
 
@@ -76,7 +80,7 @@ object Prefs {
     var themeIndex: Int
         get() = p.getInt("theme", 0).coerceIn(THEMES.indices)
         set(v) = put { putInt("theme", v) }
-    val theme get() = THEMES[themeIndex]
+    val theme get() = THEMES[themeIndex].let { if (it.dynamic) Dynamic.theme else it }
     var textSize: Int // sp
         get() = p.getInt("size", 30)
         set(v) = put { putInt("size", v) }
@@ -85,19 +89,23 @@ object Prefs {
         set(v) = put { putBoolean("centered", v) }
     /** The circle for songs without lyrics is drawn as whole wavy lines instead of separate arcs. */
     var ringLines: Boolean
-        get() = p.getBoolean("ringLines", false)
+        get() = p.getBoolean("ringLines", true)
         set(v) = put { putBoolean("ringLines", v) }
     /** How the ring's heights follow loudness: 0 for decibels, 1 for half and half, 2 for linear. */
     var ringHeight: Int
         get() = p.getInt("ringHeight", 1).coerceIn(0, 2)
         set(v) = put { putInt("ringHeight", v) }
+    /** Without lyrics every song gets the ring. Change it with [Playback.showLyrics]. */
+    var showLyrics: Boolean
+        get() = p.getBoolean("showLyrics", true)
+        set(v) { p.edit().putBoolean("showLyrics", v).apply() }
+    /** Nothing moves by itself on the wake screen. */
+    var still: Boolean
+        get() = p.getBoolean("still", false)
+        set(v) = put { putBoolean("still", v) }
     var floating: Boolean
         get() = p.getBoolean("floating", false)
         set(v) = put { putBoolean("floating", v) }
-    /** On unless turned down. Older versions asked first and saved only a yes, so having been asked without one is a no. */
-    var lockScreen: Boolean
-        get() = p.getBoolean("lock", !lockOffered)
-        set(v) = put { putBoolean("lock", v) }
     var clockIndex: Int
         get() = p.getInt("clock", 0).coerceIn(CLOCKS.indices)
         set(v) = put { putInt("clock", v) }
@@ -112,6 +120,9 @@ object Prefs {
         return Tip.entries[i % Tip.entries.size]
     }
     const val TIP_SONGS = 10
+    var tutorialSeen: Boolean
+        get() = p.getBoolean("tutorialSeen", false)
+        set(v) { p.edit().putBoolean("tutorialSeen", v).apply() }
     var lockOffered: Boolean
         get() = p.getBoolean("lockOffered", false)
         set(v) { p.edit().putBoolean("lockOffered", v).apply() }

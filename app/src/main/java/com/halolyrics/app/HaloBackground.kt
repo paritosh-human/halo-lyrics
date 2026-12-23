@@ -18,8 +18,10 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sin
 
 /** The current theme: two soft lights over a dark base colour, or one solid colour. */
 class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 255, private val showArt: Boolean = false) : Drawable() {
@@ -29,6 +31,17 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
     private var ghost: Bitmap? = null
     private var oldGhost: Bitmap? = null
     private var changedAt = 0L
+    /** Without the changes of the dynamic background, or fading between covers. */
+    var still = false
+        set(v) { if (v != field) { field = v; invalidateSelf() } }
+    /** From 0 to 1, how far the album art has moved up to follow the lyrics. */
+    var lift = 0f
+        set(v) { if (v != field) { field = v; invalidateSelf() } }
+
+    private fun artSize(w: Int, h: Int) = min(w * .98f, h * .55f)
+    private fun artMiddle(h: Int, lift: Float) = h * (.3f - .06f * lift)
+    /** Where the album art starts to fade at the bottom, once it has moved up, on a background of this size. */
+    fun artBottom(w: Int, h: Int) = artMiddle(h, 1f) + artSize(w, h) * (.5f - EDGE)
 
     /** Album art in the space above the current line: washed out, faint, and melting into the background at its edges. */
     private fun drawArt(c: Canvas) {
@@ -38,10 +51,10 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
             ghost = source?.let(::ghostOf)
             changedAt = SystemClock.uptimeMillis()
         }
-        val shown = ((SystemClock.uptimeMillis() - changedAt) / 900f).coerceIn(0f, 1f)
-        val size = min(bounds.width() * .98f, bounds.height() * .55f)
+        val shown = if (still) 1f else ((SystemClock.uptimeMillis() - changedAt) / 900f).coerceIn(0f, 1f)
+        val size = artSize(bounds.width(), bounds.height())
         val x = bounds.exactCenterX()
-        val y = bounds.top + bounds.height() * .3f
+        val y = bounds.top + artMiddle(bounds.height(), lift)
         val box = RectF(x - size / 2, y - size / 2, x + size / 2, y + size / 2)
         fun paint(b: Bitmap?, a: Float) {
             if (b == null || a <= 0) return
@@ -74,25 +87,34 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
         return out
     }
 
+    private val again = Runnable { invalidateSelf() }
+
     override fun draw(canvas: Canvas) {
         val b = bounds
         if (b.isEmpty) return
         val t = Prefs.theme
         val r = max(b.width(), b.height()).toFloat()
+        val live = t.dynamic && !still
+        val more = live && Dynamic.step()
         fun fill(shader: Shader?) {
             paint.shader = shader
             canvas.drawRoundRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), corner, corner, paint)
         }
         fun light(x: Float, y: Float, color: Int) =
             fill(RadialGradient(b.left + b.width() * x, b.top + b.height() * y, r * .6f, color, color and 0xffffff, Shader.TileMode.CLAMP))
-        paint.color = t.base
+        paint.color = if (live) Dynamic.base else t.base
         paint.alpha = alpha
         fill(null)
-        if (!t.solid) {
+        if (live) {
+            val p = Dynamic.phase
+            light(.88f - .14f * sin(p * .8f), .88f - .12f * cos(p * .6f), Dynamic.b)
+            light(.22f + .14f * sin(p), .12f + .1f * cos(p * .7f), Dynamic.a)
+        } else if (!t.solid) {
             light(.9f, .9f, t.b)
             light(.2f, .1f, t.a)
         }
         if (showArt) drawArt(canvas)
+        if (more) { unscheduleSelf(again); scheduleSelf(again, SystemClock.uptimeMillis() + 33) }
     }
 
     override fun getOutline(outline: Outline) = outline.setRoundRect(bounds, corner)

@@ -30,6 +30,10 @@ class Marquee(context: Context, size: Float, color: Int, bold: Boolean = false, 
     private var length = 0f
     private var since = 0L
 
+    /** A long text stays at its start. */
+    var still = false
+        set(v) { if (v != field) { field = v; since = 0L; invalidate() } }
+
     var text = ""
         set(v) {
             if (v == field) return
@@ -59,7 +63,7 @@ class Marquee(context: Context, size: Float, color: Int, bold: Boolean = false, 
         if (since == 0L) since = now
         val lap = length + gap
         val time = (now - since) % (REST + (lap / speed).toLong())
-        val moved = ((time - REST) * speed).coerceIn(0f, lap)
+        val moved = if (still) 0f else ((time - REST) * speed).coerceIn(0f, lap)
         val end = left + room
         val layer = c.saveLayer(left, 0f, end, height.toFloat(), null)
         c.drawText(text, left - moved, y, paint)
@@ -72,6 +76,7 @@ class Marquee(context: Context, size: Float, color: Int, bold: Boolean = false, 
             floatArrayOf(0f, soft, 1 - soft, 1f), Shader.TileMode.CLAMP)
         c.drawRect(left, 0f, end, height.toFloat(), mask)
         c.restoreToCount(layer)
+        if (still) return
         if (time < REST) postInvalidateDelayed(REST - time) else postInvalidateOnAnimation()
     }
 
@@ -80,5 +85,5 @@ class Marquee(context: Context, size: Float, color: Int, bold: Boolean = false, 
         if (visible) { since = 0L; invalidate() } // begin with the start of the name
     }
 
-    private companion object { const val REST = 5000L }
+    private companion object { const val REST = 3000L }
 }

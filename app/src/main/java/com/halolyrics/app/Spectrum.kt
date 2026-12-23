@@ -1,159 +1,126 @@
 package com.halolyrics.app
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
-import android.media.audiofx.Visualizer
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
-import android.util.Log
 import kotlin.math.exp
-import kotlin.math.hypot
-import kotlin.math.log10
 import kotlin.math.max
-import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * How loud each band of frequencies is in the sound the phone is playing, from 0 to 1, low to high.
+ * How strongly each band of the music shakes the phone, from 0 to 1, low to high, for the ring. See [Tremor].
  *
- * Android guards this with the microphone permission, though nothing is recorded or kept. Without the permission, or when
- * the system gives only silence, [levels] is one slow breath, the same for every band.
+ * With headphones, or when the speaker is too quiet to feel, [levels] is one slow breath, the same for every band.
  */
 object Spectrum {
     const val BANDS = 36
     val levels = FloatArray(BANDS)
-    /** True while [levels] comes from the real sound. */
+    /** Whether [levels] comes from the music. */
     var real = false; private set
 
-    private val main by lazy { Handler(Looper.getMainLooper()) }
-    private var visualizer: Visualizer? = null
-    private var bytes = ByteArray(0)
     private val target = FloatArray(BANDS)
-    val versions = Versions(levels)
+    val voices = Voices(levels)
+    /** How hard the song hits, from 0 for a calm one to 1. */
+    val drive get() = if (real) intensity.value else 0f
+    private val intensity = Intensity()
     private var lastUpdate = 0L
-    private var lastRead = 0L
-    private var lastSound = 0L
-    private var failedAt = -60_000L
-    private val release = Runnable { close() }
 
-    fun allowed(c: Context) = c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-
-    /** Call once per frame while drawing. It stops listening by itself when the calls stop. */
+    /** Call once per frame while drawing. */
     fun update(c: Context, playing: Boolean) {
         val nanos = System.nanoTime()
         val dt = ((nanos - lastUpdate) / 1e9f).coerceIn(0f, .1f)
-        if (nanos - lastUpdate > 500_000_000L) versions.clear()
+        if (nanos - lastUpdate > 500_000_000L) voices.clear()
         lastUpdate = nanos
-        main.removeCallbacks(release)
-        main.postDelayed(release, 1000)
         val now = SystemClock.uptimeMillis()
-        if (!playing) target.fill(0f)
-        else {
-            if (visualizer == null && allowed(c) && now - failedAt > 5000) open(now)
-            if (now - lastRead >= 25) {
-                lastRead = now
-                val v = visualizer
-                if (v != null && runCatching { v.getFft(bytes) }.getOrNull() == Visualizer.SUCCESS && bytes.any { it.toInt() != 0 }) {
-                    bands(bytes, v.samplingRate / 1000, target, Prefs.ringHeight / 2f)
-                    lastSound = now
-                }
-            }
-            real = now - lastSound < 2000
-            if (!real) breathe(now / 1000.0)
+        val felt = if (playing) Shake.read(c, now) else null
+        real = felt != null
+        when {
+            !playing -> target.fill(0f)
+            felt == null -> breathe(now / 1000.0)
+            else -> { felt.copyInto(target); intensity.step(felt, dt) }
         }
         for (i in levels.indices) {
-            val rate = if (target[i] > levels[i]) 28f else 7f // jump up, sink slowly
+            val rate = if (target[i] > levels[i]) 28f else 7f + 11f * drive // jump up, sink slowly
             levels[i] += (target[i] - levels[i]) * (1 - exp(-dt * rate))
         }
-        versions.step(nanos / 1_000_000, dt)
+        voices.step(dt, real && playing)
     }
 
-    private fun open(now: Long) {
-        runCatching {
-            visualizer = Visualizer(0).apply {
-                enabled = false
-                captureSize = 1024.coerceIn(Visualizer.getCaptureSizeRange()[0], Visualizer.getCaptureSizeRange()[1])
-                scalingMode = Visualizer.SCALING_MODE_NORMALIZED // independent of the volume
-                bytes = ByteArray(captureSize)
-                enabled = true
-            }
-        }.onFailure { Log.w("Halo", "Can't read the sound", it); failedAt = now; close() }
-    }
-
-    private fun close() {
-        runCatching { visualizer?.release() }
-        visualizer = null
-    }
-
-    /** Without the real sound, one calm breath for every band alike, rather than a made-up song. */
+    /** Without the real rhythm, one calm breath for every band alike, rather than a made-up song. */
     private fun breathe(t: Double) = target.fill((.2 + .08 * sin(t * 1.5)).toFloat())
-
-    /**
-     * Turns the visualiser's packed FFT (real and imaginary bytes per bin) into loudness for bands spaced evenly by ear,
-     * from 45 Hz to 14 kHz. [linear] is how much of each level follows the plain strength of the sound, where loud parts
-     * stand out, and the rest follows decibels, where quiet parts show too. Both reach 1 at the same loudness.
-     */
-    internal fun bands(fft: ByteArray, sampleRate: Int, out: FloatArray, linear: Float = 0f) {
-        val bins = fft.size / 2
-        val width = sampleRate / fft.size.toDouble()
-        fun edge(i: Int) = LOW * (HIGH / LOW).pow(i / out.size.toDouble()) / width
-        for (i in out.indices) {
-            val from = edge(i).toInt().coerceIn(1, bins - 1)
-            val to = max(from + 1, edge(i + 1).toInt()).coerceAtMost(bins)
-            var peak = 0.0
-            for (k in from until to) peak = max(peak, hypot(fft[2 * k].toDouble(), fft[2 * k + 1].toDouble()))
-            // High notes carry less energy, so lift them a little.
-            val db = 20 * log10(peak + 1e-3) + 10 * i / out.size
-            val byEar = ((db - 6) / 38).coerceIn(0.0, 1.0)
-            val plain = 10.0.pow((db - 44) / 20).coerceIn(0.0, 1.0)
-            out[i] = (byEar + (plain - byEar) * linear).toFloat()
-        }
-    }
-
-    private const val LOW = 45.0
-    private const val HIGH = 14_000.0
 }
 
-/** The same sound in four versions, so that things drawn from them differ but all belong to the song. */
-class Versions(private val live: FloatArray) {
-    /** [live] as it was [BEHIND] milliseconds ago. */
-    private val ghost = FloatArray(live.size)
-    /** Only the slow swells. */
-    private val slow = FloatArray(live.size)
-    /** Only the sudden hits: what rises above [slow]. */
-    private val hits = FloatArray(live.size)
+/**
+ * Tells hard songs from calm ones by how full the sound is and how much of it keeps hitting anew. Neither depends on the
+ * volume. It takes a second or two to make up its mind, so that one loud note doesn't change the picture.
+ */
+class Intensity {
+    var value = 0f; private set
+    private var before = FloatArray(0)
+    private var full = 0f
+    private var hits = 0f
 
-    val all = arrayOf(live, ghost, slow, hits)
-
-    private val past = Array(SLOTS) { FloatArray(live.size) }
-    private val times = LongArray(SLOTS)
-    private var written = 0
-    private var read = 0
-
-    fun clear() {
-        written = 0; read = 0
-        ghost.fill(0f); slow.fill(0f); hits.fill(0f)
+    fun step(levels: FloatArray, dt: Float) {
+        if (before.size != levels.size || dt > .5f) { before = levels.copyOf(); return } // the first sound after a break
+        var up = 0f
+        for (i in levels.indices) up += (levels[i] - before[i]).coerceAtLeast(0f)
+        levels.copyInto(before)
+        val k = 1 - exp(-dt / 1.2f)
+        hits += (up / levels.size / dt - hits) * k
+        full += (levels.average().toFloat() - full) * k
+        val now = .5f * ((full - FULL_FROM) / FULL_RANGE).coerceIn(0f, 1f) + .5f * ((hits - HITS_FROM) / HITS_RANGE).coerceIn(0f, 1f)
+        value += (now - value) * (1 - exp(-dt / if (now > value) .6f else 2f))
     }
 
-    fun step(now: Long, dt: Float) {
-        // One entry every 8 ms at most, so the slots always cover more than the delay.
-        if (written == 0 || now - times[(written - 1) % SLOTS] >= 8) {
-            live.copyInto(past[written % SLOTS])
-            times[written % SLOTS] = now
-            written++
-        }
-        while (read < written && times[read % SLOTS] <= now - BEHIND) past[read++ % SLOTS].copyInto(ghost)
-        val k = 1 - exp(-dt * 2f)
-        for (i in live.indices) {
-            slow[i] += (live[i] - slow[i]) * k
-            hits[i] = ((live[i] - slow[i]) * 2.2f).coerceIn(0f, 1f)
+    private companion object {
+        const val FULL_FROM = .5f
+        const val FULL_RANGE = .15f
+        const val HITS_FROM = 1.4f
+        const val HITS_RANGE = 1.1f
+    }
+}
+
+/**
+ * Splits the bands into [COUNT] neighbouring ranges, from bass to treble, and finds the beats in each by itself. So the
+ * kick, the melody and the hi-hats each move their own part of a picture.
+ */
+class Voices(private val levels: FloatArray) {
+    /** How loud each range is, 0 to 1. A range that stays quiet through the song is lifted, so that it shows too. */
+    val level = FloatArray(COUNT)
+    /** Jumps up at every beat in the range and sinks until the next. */
+    val pulse = FloatArray(COUNT)
+    /** How many beats each range has had. */
+    val beat = IntArray(COUNT)
+    private val average = FloatArray(COUNT)
+    private val peak = FloatArray(COUNT)
+    private val before = FloatArray(COUNT)
+    private val since = FloatArray(COUNT)
+
+    fun clear() = listOf(level, pulse, average, peak, before, since).forEach { it.fill(0f) }
+
+    /** [beats] is false when the levels aren't from real sound. */
+    fun step(dt: Float, beats: Boolean) {
+        for (k in 0 until COUNT) {
+            var top = 0f
+            var sum = 0f
+            for (i in k * SIZE until (k + 1) * SIZE) { top = max(top, levels[i]); sum += levels[i] }
+            val now = (top + sum / SIZE) / 2
+            peak[k] = max(now, peak[k] + (now - peak[k]) * (1 - exp(-dt / 5f)))
+            level[k] = (now * if (beats) (.85f / max(peak[k], .01f)).coerceIn(1f, 1.7f) else 1f).coerceAtMost(1f)
+            pulse[k] *= exp(-dt * 6f)
+            since[k] += dt
+            val rise = now - average[k]
+            if (beats && now > before[k] && rise > .04f + .1f * average[k] && since[k] > .12f) {
+                since[k] = 0f
+                beat[k]++
+                pulse[k] = max(pulse[k], (rise * 5).coerceIn(.4f, 1f))
+            }
+            average[k] += rise * (1 - exp(-dt / .3f))
+            before[k] = now
         }
     }
 
     companion object {
-        const val BEHIND = 1000L
-        private const val SLOTS = 256
+        const val COUNT = 4
+        const val SIZE = Spectrum.BANDS / COUNT
     }
 }

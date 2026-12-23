@@ -1,6 +1,5 @@
 package com.halolyrics.app
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
@@ -38,7 +37,6 @@ class MainActivity : Activity() {
     private lateinit var message: TextView
     private lateinit var action: Button
     private lateinit var demo: Button
-    private lateinit var sound: Button
     private lateinit var center: LinearLayout
     private lateinit var play: ImageView
     private lateinit var offset: TextView
@@ -70,12 +68,11 @@ class MainActivity : Activity() {
         message = label(17f, Color.WHITE).apply { gravity = Gravity.CENTER; maxLines = 8 }
         action = button("")
         demo = button("Try the demo").apply { setOnClickListener { Playback.startDemo() } }
-        sound = button("Move with the music").apply { setOnClickListener { askSound() } }
         center = column().apply {
             gravity = Gravity.CENTER
             setPadding(px(32), 0, px(32), px(12))
             addView(message)
-            addView(LinearLayout(context).apply { addView(action); addView(sound) }, wrap(12)); addView(demo, wrap(8))
+            addView(action, wrap(12)); addView(demo, wrap(8))
         }
         root.addView(FrameLayout(this).apply {
             addView(LyricsView(context, interactive = true))
@@ -95,7 +92,10 @@ class MainActivity : Activity() {
             addView(nudge("+", "Lyrics earlier", .25f))
         })
         setContentView(root)
+        if (state == null && !Prefs.tutorialSeen) showTutorial()
     }
+
+    private fun showTutorial() = startActivity(Intent(this, TutorialActivity::class.java))
 
     override fun onStart() {
         super.onStart()
@@ -109,6 +109,7 @@ class MainActivity : Activity() {
         pending = null
         render()
         MediaListener.wake(this)
+        if (!Prefs.tutorialSeen) return // that comes first
         offerLockScreen()
         offerBackground()
     }
@@ -142,8 +143,6 @@ class MainActivity : Activity() {
         // Songs without lyrics get the ring, so the words move below it.
         center.gravity = if (s == null) Gravity.CENTER else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         message.textSize = if (s == null) 17f else 14f
-        val quiet = Playback.status == Playback.Status.NOT_FOUND || Playback.status == Playback.Status.INSTRUMENTAL
-        sound.visibility = if (quiet && !Spectrum.allowed(this)) View.VISIBLE else View.GONE
         when {
             !MediaListener.allowed(this) -> say(
                 "To follow the song in your music app, Halo Lyrics needs notification access. " +
@@ -156,6 +155,7 @@ class MainActivity : Activity() {
                 Playback.Status.NOT_FOUND -> say("No lyrics found for this song.", "Search by hand") { searchDialog() }
                 Playback.Status.OFFLINE -> say("Couldn't reach the lyrics service.", "Try again") { Playback.retry() }
                 Playback.Status.READY -> say("")
+                Playback.Status.OFF -> say("Lyrics are off.", "Show lyrics") { Playback.showLyrics(true) }
             }
         }
     }
@@ -168,21 +168,6 @@ class MainActivity : Activity() {
         }.onFailure { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
     }
 
-    private fun askSound() {
-        darkDialog().setTitle("Let the ring follow the music?")
-            .setMessage("Android calls this microphone access. Halo Lyrics only measures the sound your phone is playing, to draw the ring. It doesn't record or save anything.")
-            .setNegativeButton("Not now", null)
-            .setPositiveButton("Continue") { _, _ -> requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
-            .show()
-    }
-
-    override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
-        super.onRequestPermissionsResult(code, names, results)
-        if (results.isNotEmpty() && !Spectrum.allowed(this) && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO))
-            toast("To turn this on later, allow the microphone for Halo Lyrics in App info.")
-        render()
-    }
-
     /** Both the floating window and the lock-screen view need "display over other apps". */
     private fun withOverlayPermission(turnOn: () -> Unit) {
         if (Settings.canDrawOverlays(this)) return turnOn()
@@ -191,22 +176,20 @@ class MainActivity : Activity() {
         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
     }
 
-    /** On by default, but it needs a permission, which is asked for once. */
+    /** The wake screen is always on, but it needs a permission. This asks once, and then settings has a button for it. */
     private fun offerLockScreen() {
-        if (Prefs.lockOffered || !Prefs.lockScreen || !MediaListener.allowed(this)) return
-        Prefs.lockScreen = true
+        if (Prefs.lockOffered || Settings.canDrawOverlays(this) || !MediaListener.allowed(this)) return
         Prefs.lockOffered = true
-        if (Settings.canDrawOverlays(this)) return
         darkDialog().setTitle("Lyrics when the screen turns on")
-            .setMessage("While music plays, waking your phone opens straight to your lyrics. For that, Android needs you to let Halo Lyrics display over other apps. You can turn this off in settings.")
-            .setNegativeButton("No thanks") { _, _ -> Prefs.lockScreen = false }
+            .setMessage("While music plays, waking your phone opens straight to your lyrics. For that, Android needs you to let Halo Lyrics display over other apps.")
+            .setNegativeButton("Not now", null)
             .setPositiveButton("Allow") { _, _ -> withOverlayPermission {} }
             .show()
     }
 
     /** Also asked once, on a later visit than the offer above. */
     private fun offerBackground() {
-        if (Prefs.backgroundOffered || !Prefs.lockScreen || !Settings.canDrawOverlays(this) || unrestricted() || !MediaListener.allowed(this)) return
+        if (Prefs.backgroundOffered || !Settings.canDrawOverlays(this) || unrestricted() || !MediaListener.allowed(this)) return
         Prefs.backgroundOffered = true
         askUnrestricted()
     }
@@ -223,7 +206,7 @@ class MainActivity : Activity() {
         val swatches = mutableListOf<View>()
         fun paint() = swatches.forEach { v ->
             val i = v.tag as Int
-            val t = THEMES[i]
+            val t = THEMES[i].let { if (it.dynamic) Dynamic.theme else it }
             v.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(t.a, t.b)).apply {
                 cornerRadius = dp(12)
                 if (i == Prefs.themeIndex) setStroke(px(3), Color.WHITE) else setStroke(px(1), 0x40ffffff)
@@ -232,7 +215,7 @@ class MainActivity : Activity() {
         fun palette(solid: Boolean) = GridLayout(this).apply {
             columnCount = 6
             THEMES.forEachIndexed { i, t ->
-                if (t.solid != solid) return@forEachIndexed
+                if (t.solid != solid || t.dynamic) return@forEachIndexed
                 addView(View(context).apply {
                     tag = i
                     contentDescription = t.name
@@ -252,7 +235,7 @@ class MainActivity : Activity() {
             columnCount = 4
             CLOCKS.forEachIndexed { i, clock ->
                 val face = if (clock.hidden) label(13f, WHITE_70).apply { text = clock.name }
-                    else TextClock(context).apply { clock.applyTo(this, .19f); setTextColor(Color.WHITE) }
+                    else TextClock(context).apply { clock.applyTo(this, .17f); setTextColor(Color.WHITE) }
                 addView(face.apply {
                     gravity = Gravity.CENTER
                     contentDescription = "Clock: ${clock.name}"
@@ -277,10 +260,14 @@ class MainActivity : Activity() {
         val body = column().apply {
             setPadding(px(24), px(8), px(24), px(8))
             addView(toggle("Floating window", Prefs.floating, permitted { Prefs.floating = it }))
-            addView(toggle("Take over the screen on wake", Prefs.lockScreen && Settings.canDrawOverlays(this@MainActivity), permitted { Prefs.lockScreen = it }))
+            if (!Settings.canDrawOverlays(context)) addView(button("Allow lyrics when the screen turns on").apply {
+                setOnClickListener { dialog?.dismiss(); withOverlayPermission {} }
+            }, wrap(4))
             addView(label(14f, WHITE_70).apply { text = "Clock on the wake screen" })
             addView(clocks)
+            addView(toggle("Turn off lock screen animations", Prefs.still) { Prefs.still = it })
             addView(toggle("Tutorial tips for the next ${Prefs.TIP_SONGS} songs", Prefs.tipsLeft > 0) { Prefs.tipsLeft = if (it) Prefs.TIP_SONGS else 0 })
+            addView(button("Watch the tutorial").apply { setOnClickListener { dialog?.dismiss(); showTutorial() } }, wrap(0))
             addView(toggle("Centre the text", Prefs.centered) { Prefs.centered = it })
             addView(label(14f, WHITE_70).apply { text = "Text size" })
             addView(SeekBar(context).apply {
@@ -291,10 +278,19 @@ class MainActivity : Activity() {
                     override fun onStopTrackingTouch(b: SeekBar) {}
                 })
             }, LinearLayout.LayoutParams(-1, px(48)))
+            addView(toggle("Show lyrics", Prefs.showLyrics) { Playback.showLyrics(it) })
             addView(label(14f, WHITE_70).apply { text = "Songs without lyrics" })
-            addView(choice(listOf("Arcs", "Lines"), if (Prefs.ringLines) 1 else 0) { Prefs.ringLines = it == 1 })
+            addView(choice(listOf("Lines", "Arcs"), if (Prefs.ringLines) 0 else 1) { Prefs.ringLines = it == 0 })
             addView(label(14f, WHITE_70).apply { text = "Height of the ring's waves" })
             addView(choice(listOf("Log", "Both", "Linear"), Prefs.ringHeight) { Prefs.ringHeight = it })
+            addView(label(14f, WHITE_70).apply { text = "Background: dynamic" })
+            addView(label(15f, Color.WHITE).apply {
+                text = "From the album cover, moving with the lyrics"
+                gravity = Gravity.CENTER
+                tag = THEMES.indexOfFirst { it.dynamic }
+                setOnClickListener { Prefs.themeIndex = tag as Int; paint() }
+                swatches += this
+            }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(6); bottomMargin = px(12) })
             addView(label(14f, WHITE_70).apply { text = "Background: gradients" })
             addView(palette(solid = false))
             addView(label(14f, WHITE_70).apply { text = "Background: solid colours"; setPadding(0, px(12), 0, 0) })

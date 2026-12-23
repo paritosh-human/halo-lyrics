@@ -13,7 +13,7 @@ import java.util.concurrent.Executors
 
 /** What is playing, where in the song it is, and its lyrics. Main thread only. */
 object Playback {
-    enum class Status { IDLE, SEARCHING, READY, INSTRUMENTAL, NOT_FOUND, OFFLINE }
+    enum class Status { IDLE, SEARCHING, READY, INSTRUMENTAL, NOT_FOUND, OFFLINE, OFF }
 
     var song: Song? = null; private set
     var lyrics: Lyrics? = null; private set
@@ -153,9 +153,9 @@ object Playback {
             failures = 0
             lyrics = null
             main.removeCallbacks(lookup)
-            status = if (next == null) Status.IDLE else Status.SEARCHING
+            status = if (next == null) Status.IDLE else if (Prefs.showLyrics) Status.SEARCHING else Status.OFF
             // Players often send the title first and the length a moment later.
-            if (next != null) main.postDelayed(lookup, 350)
+            if (status == Status.SEARCHING) main.postDelayed(lookup, 350)
         }
         changed()
     }
@@ -167,6 +167,17 @@ object Playback {
         status = Status.SEARCHING
         changed()
         find()
+    }
+
+    /** Turns lyrics on or off. While they are off, nothing is looked up. The demo always has them. */
+    fun showLyrics(on: Boolean) {
+        Prefs.showLyrics = on
+        if (demo != null) return
+        if (on) return retry()
+        main.removeCallbacks(lookup)
+        lyrics = null
+        if (song != null) status = Status.OFF
+        changed()
     }
 
     /** A sleeping phone can cut off the network, so try again when it wakes. */
@@ -181,7 +192,7 @@ object Playback {
                 m to m?.parse(s.duration)
             }
             main.post {
-                if (s != song) return@post
+                if (s != song || !Prefs.showLyrics) return@post
                 val (m, l) = result.getOrNull() ?: (null to null)
                 lyrics = l
                 status = when {
@@ -207,6 +218,7 @@ object Playback {
         val s = song ?: return
         val l = m.parse(s.duration) ?: return
         network.execute { Lrclib.remember(s, m) }
+        Prefs.showLyrics = true
         lyrics = l
         status = Status.READY
         changed()

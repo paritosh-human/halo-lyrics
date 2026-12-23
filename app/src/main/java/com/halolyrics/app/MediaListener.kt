@@ -30,7 +30,7 @@ class MediaListener : NotificationListenerService() {
             // Android gives apps no say over the power button. So open as the screen goes off, to be there already when
             // the phone wakes, and try again on wake in case the music started while the screen was off.
             val wanted = i.action == Intent.ACTION_SCREEN_OFF || i.action == Intent.ACTION_SCREEN_ON
-            if (wanted && Prefs.lockScreen && Playback.playing && Settings.canDrawOverlays(c)) {
+            if (wanted && Playback.playing && Settings.canDrawOverlays(c)) {
                 runCatching {
                     startActivity(Intent(c, LockActivity::class.java)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
