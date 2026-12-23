@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var action: Button
     private lateinit var demo: Button
     private lateinit var center: LinearLayout
+    private lateinit var lyrics: LyricsView
     private lateinit var play: ImageView
     private lateinit var offset: TextView
     private val background = HaloBackground(showArt = true)
@@ -84,9 +85,9 @@ class MainActivity : Activity() {
             addView(action, wrap(12)); addView(demo, wrap(8))
         }
         root.addView(FrameLayout(this).apply {
-            val lyrics = LyricsView(context, interactive = true)
+            lyrics = LyricsView(context, interactive = true)
             addView(lyrics)
-            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> lyrics.floor = this@MainActivity.background.artEdge(root.width, root.height) - v.top }
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> aim() }
             addView(center, FrameLayout.LayoutParams(-1, -1))
         }, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -137,8 +138,16 @@ class MainActivity : Activity() {
         super.onStop()
     }
 
+    /** Keeps inverted lyrics clear of the album art below them. */
+    private fun aim() {
+        val frame = lyrics.parent as View
+        val root = frame.parent as View
+        lyrics.floor = if (Prefs.invert && root.height > 0) background.artEdge(root.width, root.height) - frame.top else Float.NaN
+    }
+
     private fun render() {
         background.invalidateSelf()
+        aim()
         val s = Playback.song
         title.text = s?.title ?: getString(R.string.app_name)
         artist.text = listOfNotNull(
@@ -288,6 +297,7 @@ class MainActivity : Activity() {
             }, wrap(4))
             addView(label(14f, WHITE_70).apply { text = "Clock on the wake screen" })
             addView(clocks)
+            addView(toggle("Invert", Prefs.invert) { Prefs.invert = it })
             addView(toggle("Calm mode", Prefs.still) { Prefs.still = it })
             addView(toggle("Extreme lock mode", Prefs.extremeLock) { Prefs.extremeLock = it })
             addView(label(14f, WHITE_70).apply { maxLines = 2; text = "When locked, ignores every touch except unlocking. Off keeps basic controls." })

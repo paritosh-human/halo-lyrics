@@ -55,18 +55,23 @@ val THEMES = listOf(
 )
 
 /** What the wake screen can do, one tip for each song. */
-enum class Tip(val text: String) {
-    PLAY("Tap the bottom half to pause or play"),
+enum class Tip(private val upright: String) {
+    PLAY("Tap the top half to pause or play"),
     CLOCK("When the clock has faded, tap once to bring it back"),
-    SONG("Swipe sideways in the bottom half to change the song"),
-    LIKE("Double tap the bottom half to like the song"),
-    SKIP("Double tap the bottom left or right to jump 10 seconds"),
-    VOLUME("Swipe up or down in the bottom half for the volume"),
+    SONG("Swipe sideways in the top half to change the song"),
+    LIKE("Double tap the top half to like the song"),
+    SKIP("Double tap the top left or right to jump 10 seconds"),
+    VOLUME("Swipe up or down in the top half for the volume"),
     JUMP("Tap a lyric to jump to it"),
     SCROLL("Swipe the lyrics to look around"),
     LOCK("Slide the lock to the right so taps can't pause or jump"),
-    CLOSE("Swipe up from the song name to close this screen"),
+    CLOSE("Swipe up from the song name to close this screen");
+
+    val text get() = turned(upright)
 }
+
+/** Words for the upright layout, made to fit the inverted one when that is on. */
+fun turned(s: String) = if (Prefs.invert) s.replace("the top", "the bottom").replace("lyrics move up", "lyrics move down") else s
 
 object Prefs {
     private lateinit var p: SharedPreferences
@@ -101,6 +106,10 @@ object Prefs {
     var extremeLock: Boolean
         get() = p.getBoolean("extremeLock", false)
         set(v) = put { putBoolean("extremeLock", v) }
+    /** The album art, clock and controls are at the bottom, and the lyrics come down from the top. */
+    var invert: Boolean
+        get() = p.getBoolean("invert", false)
+        set(v) = put { putBoolean("invert", v) }
     /** Calm mode: nothing moves by itself on the wake screen. */
     var still: Boolean
         get() = p.getBoolean("still", false)

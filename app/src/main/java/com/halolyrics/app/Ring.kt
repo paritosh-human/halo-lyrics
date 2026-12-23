@@ -22,7 +22,7 @@ import kotlin.random.Random
  * For songs without lyrics: a circle that follows the music and throws off sparks on the beat. It is drawn as arcs
  * or as lines, whichever [Prefs.ringLines] says, in four colours. Each colour has its own range of
  * the sound, from bass to treble, and jumps on the beats in that range.
- * With [low] it sits where the lyrics would be, above the album art.
+ * With [low] it sits where the lyrics would be, next to the album art.
  */
 class Ring(private val context: Context, private val low: Boolean) {
     /** How far down its middle is, if not at the usual place. */
@@ -77,7 +77,7 @@ class Ring(private val context: Context, private val low: Boolean) {
 
     /** Returns whether anything is still moving. */
     fun draw(c: Canvas, w: Int, h: Int, dt: Float): Boolean {
-        val middle = if (!at.isNaN()) at else if (low) h * .3f else h / 2f
+        val middle = if (!at.isNaN()) at else if (low) h * (if (Prefs.invert) .3f else .64f) else h / 2f
         if (still) {
             val r = min(w * .18f, h * .17f)
             for ((width, a) in listOf(.13f to .12f, .06f to .2f, .02f to .9f)) {
