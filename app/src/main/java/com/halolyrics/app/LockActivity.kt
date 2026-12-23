@@ -46,8 +46,8 @@ import kotlin.math.roundToInt
  * The top half controls the music: tap to pause or play, double tap to like, or at the sides to skip 10 seconds. Swipe
  * sideways to change the song, up or down for the volume. The bottom half is for the lyrics: swipe to scroll, tap a line to go to it.
  *
- * Left alone, the clock fades and the lyrics move up into its place. Then a tap anywhere only brings it back, so a stray
- * touch doesn't change the music. The lock at the bottom keeps taps
+ * Left alone, the clock fades and the lyrics move up into its place. Then a single tap anywhere only brings it back, while
+ * swipes and double taps work without it. The lock at the bottom keeps taps
  * from pausing the music or jumping to a line until it is slid back. Swipes and double taps still work then.
  */
 class LockActivity : Activity() {
@@ -74,7 +74,7 @@ class LockActivity : Activity() {
     private var taps = 0
     private val act = Runnable {
         when (taps) {
-            1 -> if (controlsLocked) stillLocked() else if (Playback.playing) {
+            1 -> if (controlsLocked) { stillLocked(); glimpse() } else if (asleep) wake() else if (Playback.playing) {
                 pausedHere = SystemClock.elapsedRealtime()
                 Playback.pause()
                 used(Tip.PLAY, "Paused. Tap the top half to play")
@@ -226,6 +226,11 @@ class LockActivity : Activity() {
         super.onStop()
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (controlsLocked && Prefs.extremeLock) { wake(); stillLocked() } else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
     /** Going home closes it, so it doesn't linger behind other apps. */
     override fun onUserLeaveHint() = finish()
 
@@ -245,6 +250,11 @@ class LockActivity : Activity() {
     private fun stillLocked() = slide.nudge()
 
     private fun touch(root: View, e: MotionEvent) {
+        if (controlsLocked && Prefs.extremeLock) {
+            // Only show the way out.
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) { wake(); stillLocked() }
+            return
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 main.removeCallbacks(act)
@@ -266,22 +276,24 @@ class LockActivity : Activity() {
                 if (!moved && hypot(e.x - downX, e.y - downY) > dp(12)) {
                     moved = true; lastY = e.y; taps = 0
                     sideways = abs(e.x - downX) > abs(e.y - downY)
-                    wake()
+                    if (!asleep) wake()
                 }
                 if (moved && zone == Zone.LYRICS) lyrics.drag(lastY - e.y)
                 if (moved && zone == Zone.MUSIC && !sideways && !fromEdge) changeVolume(root, downY - e.y)
                 lastY = e.y
             }
             MotionEvent.ACTION_UP -> {
-                val woken = asleep || e.eventTime < deafUntil
-                if (asleep) deafUntil = e.eventTime + 400 // a second tap in the same go is no command either
-                wake()
-                if (controlsLocked && !moved) glimpse()
-                if (!woken && !moved && e.eventTime - e.downTime < 400) {
+                // Without the clock, swipes and double taps work as ever and leave it away. Only a single tap brings it back,
+                // and does nothing else. In the top half that waits until it can't become a double tap.
+                val away = asleep
+                if (!away) wake()
+                val short = e.eventTime - e.downTime < 400
+                if (!moved && e.eventTime >= deafUntil) {
                     when {
-                        zone == Zone.MUSIC -> tapped(e.x / root.width)
-                        e.y >= song.top -> {}
-                        controlsLocked -> stillLocked()
+                        zone == Zone.MUSIC && short -> tapped(e.x / root.width)
+                        controlsLocked -> { stillLocked(); glimpse() }
+                        away -> { wake(); deafUntil = e.eventTime + 400 } // a second tap in the same go is no command either
+                        !short || e.y >= song.top -> {}
                         lyrics.tap(e.y - lyrics.top) -> used(Tip.JUMP)
                     }
                 }
@@ -300,7 +312,7 @@ class LockActivity : Activity() {
                 // Wait for a possible further tap before acting.
                 if (taps > 0) main.postDelayed(act, TAP_GAP)
             }
-            MotionEvent.ACTION_CANCEL -> { taps = 0; wake(); if (zone != Zone.MUSIC) lyrics.release() }
+            MotionEvent.ACTION_CANCEL -> { taps = 0; if (!asleep) wake(); if (zone != Zone.MUSIC) lyrics.release() }
         }
     }
 

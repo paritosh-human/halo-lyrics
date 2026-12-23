@@ -175,7 +175,7 @@ class LyricsTest {
             for (n in 0 until 400 * 12) {
                 val s = n / 400.0
                 val noise = { (rnd.nextGaussian() * .02).toFloat() }
-                t.add(1 + (s * 1e9).toLong(), noise(), noise(), 9.81f + shake(s).toFloat() + noise(), .5f)
+                t.add(1 + (s * 1e9).toLong(), noise(), noise(), 9.81f + shake(s).toFloat() + noise())
                 if (s > 4 && t.music) {
                     val v = t.levels.max()
                     if (!up && v > .6f) { up = true; beats++ } else if (up && v < .3f) up = false

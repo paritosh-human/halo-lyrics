@@ -30,6 +30,10 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.random.Random
 
+/** Seconds for the last song's lyrics, ring and cover to go, and for the next ones to come. */
+const val FADE_OUT = .4f
+const val FADE_IN = .7f
+
 /**
  * Scrolling lyrics. A band of light travels through each word as it is sung, then the line breaks up into particles at
  * a constant speed. Everything is a function of song time, so pausing freezes it and seeking back restores the words.
@@ -62,6 +66,11 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
     private val box = RectF()
 
     private var rows = emptyList<Row>()
+    /** What this view shows: the lyrics it has laid out, [RING], or nothing yet. It fades out before the next comes in. */
+    private var content: Any? = null
+    private var presence = 1f
+    private var waited = 0f
+    private var lastTime = 0.0 // in the song, which is where lyrics that fade out stop
     private var builtFor: List<Any?> = emptyList()
     private var scroll = Float.NaN
     private var lastFrame = 0L
@@ -106,7 +115,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
     }
 
     private fun build() {
-        val key = listOf(Playback.lyrics, width, Prefs.textSize, Prefs.centered, Prefs.theme)
+        val key = listOf(content, width, Prefs.textSize, Prefs.theme)
         if (key == builtFor) return
         if (key[0] !== builtFor.getOrNull(0)) {
             scroll = Float.NaN
@@ -117,7 +126,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         builtFor = key
         val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, Prefs.textSize * scale, resources.displayMetrics)
         var top = 0f
-        rows = Playback.lyrics?.lines.orEmpty().map { l -> lay(l, size).also { it.top = top; top += it.height + size * .7f } }
+        rows = (content as? Lyrics)?.lines.orEmpty().map { l -> lay(l, size).also { it.top = top; top += it.height + size * .7f } }
         dots.indices.forEach { dots[it] = dot(color(it)) }
     }
 
@@ -138,36 +147,37 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         var x = 0f
         var y = 0f
         var first = 0
-        fun align(until: Int) {
-            if (!Prefs.centered || until <= first) return
-            val used = xs[until - 1] + text.measureText(line.words[until - 1].text.trimEnd())
-            for (k in first until until) xs[k] += (room - used) / 2
-        }
         for (j in 0 until n) {
             if (j > first && x + text.measureText(line.words[j].text.trimEnd()) > room + 1) {
-                align(j); first = j; x = 0f; y += fs * ROW
+                first = j; x = 0f; y += fs * ROW
             }
             xs[j] = x; ys[j] = y; x += w[j]
         }
-        align(n)
         for (j in 0 until n) xs[j] += pad
         return Row(line, fs, xs, ys, w, y + fs * ROW)
     }
 
     override fun onDraw(canvas: Canvas) {
         if (width == 0) return
-        build()
-        if (rows.isEmpty()) return drawRing(canvas)
-        ring.reset()
-        val t = Playback.position()
         val nanos = System.nanoTime()
         val dt = if (lastFrame == 0L) 0f else ((nanos - lastFrame) / 1e9f).coerceAtMost(.1f)
         lastFrame = nanos
+        val going = change(dt)
+        if (!going) build() // what fades out stays as it was
+        val lyrics = content as? Lyrics
+        if (lyrics == null || rows.isEmpty()) return drawRing(canvas, dt, going)
+        ring.reset()
+        // Players can go back to the start a moment before they name the next song, so a jump waits to see if one follows.
+        val now = Playback.position()
+        waited = if (dt > 0 && !going && !Playback.jumped && abs(now - lastTime) > 1.5) waited + dt else 0f
+        val unsure = waited > 0 && waited < .4f
+        val t = if (going || unsure) lastTime else now
+        lastTime = t
 
-        val active = Playback.lyrics!!.indexAt(t)
+        val active = lyrics.indexAt(t)
         val focus = rows[active.coerceAtLeast(0)]
         val target = focus.top + focus.height / 2
-        var moving = false
+        var moving = going || unsure || presence < 1
         if (browsing) {
             if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); moving = true }
         } else {
@@ -196,31 +206,50 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
             val sung = !browsing && leaving == 0f && r.plan.active && i <= active && t < r.plan.end
             r.free += ((if (sung) 1f else 0f) - r.free) * (if (still) 1f else 1 - exp(-dt * 9))
             val below = ((y + r.fs * ROW / 2 - limit) / (space * .1f)).coerceIn(0f, 1f)
-            val fade = (min(middle - ceiling, height - middle) / (space * .22f)).coerceIn(0f, 1f) * (below + (1 - below) * r.free)
+            val fade = (min(middle - ceiling, height - middle) / (space * .22f)).coerceIn(0f, 1f) * (below + (1 - below) * r.free) * presence
             if (fade <= 0f) return@forEachIndexed
             canvas.save()
             canvas.translate(0f, y)
-            canvas.scale(r.zoom, r.zoom, if (Prefs.centered) width / 2f else width * .08f, r.height / 2)
+            canvas.scale(r.zoom, r.zoom, width * .08f, r.height / 2)
             drawRow(canvas, r, t, i, active, fade)
             canvas.restore()
         }
         if (still && !moving) {
             lastFrame = 0L
-            val next = Playback.lyrics!!.lines.getOrNull(active + 1) // nothing changes before that
+            val next = lyrics.lines.getOrNull(active + 1) // nothing changes before that
             if (Playback.playing && next != null) postInvalidateDelayed(((next.start - t) * 1000).toLong().coerceAtLeast(0) + 10)
         } else if (Playback.playing || moving) postInvalidateOnAnimation() else lastFrame = 0L
     }
 
-    private fun drawRing(canvas: Canvas) {
-        if (Playback.song == null) { ring.reset(); lastFrame = 0L; return }
-        val nanos = System.nanoTime()
-        val dt = if (lastFrame == 0L) 0f else ((nanos - lastFrame) / 1e9f).coerceAtMost(.1f)
-        lastFrame = nanos
-        canvas.save()
+    /** Moves on to what belongs here now. Returns whether something is still on its way out. */
+    private fun change(dt: Float): Boolean {
+        val next = when {
+            Playback.lyrics != null -> Playback.lyrics
+            Playback.song == null -> null
+            // A ring from the last song stays until it is clear what comes next.
+            Playback.settling && content !== RING -> null
+            else -> RING
+        }
+        if (next !== content) {
+            presence = if (still || content == null) 0f else presence - dt / FADE_OUT
+            if (presence > 0) return true
+            content = next
+            lastTime = Playback.position()
+            presence = 0f
+            ring.reset()
+        }
+        // The ring draws itself in.
+        presence = if (still || content === RING) 1f else (presence + dt / FADE_IN).coerceAtMost(1f)
+        return false
+    }
+
+    private fun drawRing(canvas: Canvas, dt: Float, going: Boolean) {
+        if (content !== RING) { ring.reset(); lastFrame = 0L; return }
+        if (presence < 1) canvas.saveLayerAlpha(null, (presence * 255).toInt()) else canvas.save()
         // It stays in place when the clock goes, unlike the lyrics.
         val moving = ring.draw(canvas, width, height, dt)
         canvas.restore()
-        if (moving) postInvalidateOnAnimation() else lastFrame = 0L
+        if (moving || going) postInvalidateOnAnimation() else lastFrame = 0L
     }
 
     private fun drawRow(c: Canvas, r: Row, t: Double, index: Int, active: Int, fade: Float) {
@@ -408,7 +437,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
     // Scrolling, also used by a screen that handles the touches itself.
 
     fun drag(dy: Float) {
-        if (rows.isEmpty() || scroll.isNaN()) return
+        if (rows.isEmpty() || scroll.isNaN() || content !== Playback.lyrics) return
         removeCallbacks(goBack)
         scroller.forceFinished(true)
         browsing = true
@@ -424,7 +453,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
 
     /** Takes the song to the line at [y], if there is one. */
     fun tap(y: Float): Boolean {
-        if (Playback.lyrics?.synced != true || scroll.isNaN()) return false
+        if (Playback.lyrics?.synced != true || scroll.isNaN() || content !== Playback.lyrics) return false
         val at = y - centre + scroll
         val row = rows.find { at >= it.top && at <= it.top + it.height } ?: return false
         if (Playback.position() >= row.plan.end && row.restored < .2f && row.plan.active) return false // nothing to see there
@@ -458,6 +487,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
 
     private companion object {
         const val RETURN_AFTER = 5_000L
+        val RING = Any()
         const val ROW = 1.25f // line height, em
         val DIM = 0x73ffffff
     }

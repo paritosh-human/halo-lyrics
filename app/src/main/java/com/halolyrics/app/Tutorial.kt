@@ -55,7 +55,7 @@ private enum class Step(val title: String, val detail: String, val demo: List<St
     SCROLL("Swipe the lyrics", "Look around freely. After 5 seconds they glide back.",
         listOf(Stroke(.8f, .8f, .5f, .7f, .5f, .56f))),
     JUMP("Tap a line", "The song jumps to it.", listOf(tap(1f, .4f, .69f))),
-    CLOCK("Tap once to wake the controls", "Left alone, the clock fades and the lyrics move up. The first tap only brings them back.",
+    CLOCK("Tap once to bring back the clock", "Left alone, it fades and the lyrics move up. Swipes and double taps work without it.",
         listOf(tap(2.8f, .5f, .5f))),
     LOCK("Slide the lock to the right", "The clock goes away, and a tap can't pause or jump to a line. Swipes and double taps still work.", listOf(Stroke(.8f, 1.1f, 0f, 1f, 1f, 1f))),
     UNLOCK("Slide it back to unlock", "The closed lock fades after 10 seconds. Tap anywhere to see it again.", listOf(Stroke(.8f, 1.1f, 1f, 1f, 0f, 1f))),

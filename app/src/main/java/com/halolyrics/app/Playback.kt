@@ -30,6 +30,9 @@ object Playback {
     private var jumpedAt = -10_000L
     private val lookup = Runnable { find() }
     private var failures = 0
+    /** A new song's lyrics are still being looked up and could come any moment, so nothing takes their place yet. */
+    var settling = false; private set
+    private val settled = Runnable { settling = false; changed() }
 
     fun listen(l: () -> Unit) { listeners += l }
     fun unlisten(l: () -> Unit) { listeners -= l }
@@ -50,6 +53,9 @@ object Playback {
         return (s.position + moved) / 1000.0 + Prefs.offset
     }
 
+    /** Whether a jump in the position is this app's own doing. */
+    val jumped get() = SystemClock.elapsedRealtime() - jumpedAt < 1500
+
     fun play() { demo?.let { if (!it.playing) togglePlay() } ?: controller?.transportControls?.play() }
     fun pause() { demo?.let { if (it.playing) togglePlay() } ?: controller?.transportControls?.pause() }
     fun togglePlay() {
@@ -59,10 +65,10 @@ object Playback {
     fun next() { if (demo != null) stopDemo() else controller?.transportControls?.skipToNext() }
     fun previous() { if (demo != null) seekTo(0.0) else controller?.transportControls?.skipToPrevious() }
     fun seekTo(t: Double) {
-        demo?.let { it.seek(t); changed(); return }
-        val c = controller ?: return
         jumpedTo = t
         jumpedAt = SystemClock.elapsedRealtime()
+        demo?.let { it.seek(t); changed(); return }
+        val c = controller ?: return
         c.transportControls.seekTo(((t - Prefs.offset) * 1000).toLong().coerceAtLeast(0))
         changed()
     }
@@ -155,7 +161,9 @@ object Playback {
             main.removeCallbacks(lookup)
             status = if (next == null) Status.IDLE else if (Prefs.showLyrics) Status.SEARCHING else Status.OFF
             // Players often send the title first and the length a moment later.
-            if (status == Status.SEARCHING) main.postDelayed(lookup, 350)
+            main.removeCallbacks(settled)
+            settling = status == Status.SEARCHING
+            if (settling) { main.postDelayed(lookup, 350); main.postDelayed(settled, SETTLE) }
         }
         changed()
     }
@@ -223,6 +231,8 @@ object Playback {
         status = Status.READY
         changed()
     }
+
+    private const val SETTLE = 1000L
 
     // Demo
 

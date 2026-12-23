@@ -27,10 +27,10 @@ import kotlin.math.sin
 class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 255, private val showArt: Boolean = false) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val artPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private var source: Bitmap? = null
-    private var ghost: Bitmap? = null
-    private var oldGhost: Bitmap? = null
-    private var changedAt = 0L
+    private class Cover(val art: Bitmap?, val ghost: Bitmap?, val song: Song?) { var seen = 0f }
+    /** The last one is there to stay, the ones before it are on their way out. */
+    private val covers = ArrayList<Cover>()
+    private var lastFrame = 0L
     /** Without the changes of the dynamic background, or fading between covers. */
     var still = false
         set(v) { if (v != field) { field = v; invalidateSelf() } }
@@ -45,13 +45,16 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
 
     /** Album art in the space above the current line: washed out, faint, and melting into the background at its edges. */
     private fun drawArt(c: Canvas) {
-        if (source !== Playback.art) {
-            source = Playback.art
-            oldGhost = ghost
-            ghost = source?.let(::ghostOf)
-            changedAt = SystemClock.uptimeMillis()
-        }
-        val shown = if (still) 1f else ((SystemClock.uptimeMillis() - changedAt) / 900f).coerceIn(0f, 1f)
+        val art = Playback.art
+        if (covers.isEmpty() || covers.last().art !== art) covers += Cover(art, art?.let(::ghostOf), Playback.song)
+        val cover = covers.last()
+        val now = SystemClock.uptimeMillis()
+        val dt = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1000f).coerceAtMost(.1f)
+        for (old in covers) if (old !== cover) old.seen -= dt / FADE_OUT
+        covers.removeAll { it !== cover && (still || it.seen <= 0 || it.ghost == null) }
+        // The last song's cover goes first. A better copy of the same song's cover just blends in.
+        if (still) cover.seen = 1f
+        else if (covers.none { it.song != cover.song }) cover.seen = (cover.seen + dt / FADE_IN).coerceAtMost(1f)
         val size = artSize(bounds.width(), bounds.height())
         val x = bounds.exactCenterX()
         val y = bounds.top + artMiddle(bounds.height(), lift)
@@ -61,9 +64,8 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
             artPaint.alpha = (a * ART * 255).toInt()
             c.drawBitmap(b, null, box, artPaint)
         }
-        paint(oldGhost, 1 - shown)
-        paint(ghost, shown)
-        if (shown < 1) invalidateSelf() else oldGhost = null
+        covers.forEach { paint(it.ghost, it.seen) }
+        if (cover.seen < 1) { lastFrame = now; invalidateSelf() } else lastFrame = 0L
     }
 
     private fun ghostOf(art: Bitmap): Bitmap {

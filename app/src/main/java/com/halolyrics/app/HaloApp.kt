@@ -57,7 +57,7 @@ val THEMES = listOf(
 /** What the wake screen can do, one tip for each song. */
 enum class Tip(val text: String) {
     PLAY("Tap the top half to pause or play"),
-    CLOCK("When the clock has faded, tap once to bring back the controls"),
+    CLOCK("When the clock has faded, tap once to bring it back"),
     SONG("Swipe sideways in the top half to change the song"),
     LIKE("Double tap the top half to like the song"),
     SKIP("Double tap the top left or right to jump 10 seconds"),
@@ -77,29 +77,31 @@ object Prefs {
         Playback.changed()
     }
 
+    private val AUTOMATIC = THEMES.indexOfFirst { it.dynamic }
     var themeIndex: Int
-        get() = p.getInt("theme", 0).coerceIn(THEMES.indices)
-        set(v) = put { putInt("theme", v) }
+        get() = p.getInt("theme", AUTOMATIC).coerceIn(THEMES.indices)
+        set(v) = put { putInt("theme", v); if (v != AUTOMATIC) putInt("chosenTheme", v) }
+    /** The background that follows the album cover. Turning it off brings back the one chosen before. */
+    var automatic: Boolean
+        get() = themeIndex == AUTOMATIC
+        set(v) { if (v != automatic) themeIndex = if (v) AUTOMATIC else p.getInt("chosenTheme", 0).coerceIn(0, AUTOMATIC - 1) }
     val theme get() = THEMES[themeIndex].let { if (it.dynamic) Dynamic.theme else it }
     var textSize: Int // sp
         get() = p.getInt("size", 30)
         set(v) = put { putInt("size", v) }
-    var centered: Boolean
-        get() = p.getBoolean("centered", false)
-        set(v) = put { putBoolean("centered", v) }
     /** The circle for songs without lyrics is drawn as whole wavy lines instead of separate arcs. */
     var ringLines: Boolean
         get() = p.getBoolean("ringLines", true)
         set(v) = put { putBoolean("ringLines", v) }
-    /** How the ring's heights follow loudness: 0 for decibels, 1 for half and half, 2 for linear. */
-    var ringHeight: Int
-        get() = p.getInt("ringHeight", 1).coerceIn(0, 2)
-        set(v) = put { putInt("ringHeight", v) }
     /** Without lyrics every song gets the ring. Change it with [Playback.showLyrics]. */
     var showLyrics: Boolean
         get() = p.getBoolean("showLyrics", true)
         set(v) { p.edit().putBoolean("showLyrics", v).apply() }
-    /** Nothing moves by itself on the wake screen. */
+    /** The closed lock on the wake screen ignores every touch but its own. Otherwise swipes and double taps still work. */
+    var extremeLock: Boolean
+        get() = p.getBoolean("extremeLock", false)
+        set(v) = put { putBoolean("extremeLock", v) }
+    /** Calm mode: nothing moves by itself on the wake screen. */
     var still: Boolean
         get() = p.getBoolean("still", false)
         set(v) = put { putBoolean("still", v) }

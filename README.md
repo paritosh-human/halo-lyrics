@@ -37,29 +37,30 @@ There, the top half controls the music:
 In the bottom half, swipe to scroll the lyrics and tap a line to go to it. 
 
 The screen stays on while music plays, until you press the power button. Two seconds after the
-screen turns on, or 15 seconds after the last touch, the clock fades and the lyrics move up (the ring stays where it is). Then one tap anywhere only brings it back, and the taps work again.
+screen turns on, or 15 seconds after the last touch, the clock fades and the lyrics move up (the ring stays where it is). Then a single tap anywhere only brings it back. Swipes and double taps work without it.
 
 Slide the lock at the bottom left along the dots to the right to lock taps, so that
 a stray one can't pause the music or jump to another line. Swipes and double taps still work, and the clock stays
 away. Slide it back to unlock. The closed lock fades after 10 seconds, and any touch shows it again. A tap also shows the
-clock for 3 seconds.
+clock for 3 seconds. With "Extreme lock mode" in settings, the closed lock ignores every touch except the slide that opens it.
 
-A tutorial shows every gesture on first start and lets you try it. Tips repeat them during the first 10 songs. Settings has both.
+A tutorial shows every gesture on first start and lets you try it. Tips repeat them during the first 10 songs. "Watch the tutorial" on the main page or in settings brings both back.
 Settings has a choice of clocks for it.
 
 ## Lyrics
 
 Lyrics come from [LRCLIB](https://lrclib.net). The app sends it the title and artist of whatever is playing, and keeps found lyrics on
 the phone. Where LRCLIB has word timing it is used; otherwise word times are estimated from each line's time.
+A new song starts with an empty screen while its lyrics are looked up. The ring fades in if there are none after a second.
 With "Show lyrics" turned off in settings, nothing is looked up and every song gets the ring.
 The ring moves to the beat it feels through the motion sensor when the phone's own speaker plays loud enough. With headphones, or at a low volume, it
 breathes slowly instead. The app has no microphone access, and nothing the sensor feels is stored or sent.
 
-"Turn off lock screen animations" in settings keeps this screen still: no glow, dust, moving colours or sliding.
+"Calm mode" in settings keeps this screen still: no glow, dust, moving colours or sliding.
 
-## Dynamic background
+## Automatic background
 
-One of the backgrounds takes its two main colours from the album cover. It gets warmer and brighter where the words come
+The automatic background, on by default, takes its two main colours from the album cover. It gets warmer and brighter where the words come
 faster than usual for the song, and cooler and calmer where they slow down. Songs without lyrics get a steady, calm version.
 
 ## Code

@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
@@ -64,6 +65,14 @@ class MainActivity : Activity() {
             addView(icon(R.drawable.ic_search, "Find other lyrics") { searchDialog() })
             addView(icon(R.drawable.ic_tune, "Settings") { settingsDialog() })
         })
+        root.addView(label(13f, Color.WHITE).apply {
+            text = "Watch the tutorial"
+            gravity = Gravity.CENTER
+            minHeight = px(40)
+            background = InsetDrawable(GradientDrawable().apply { cornerRadius = dp(15); setColor(0x26ffffff) }, 0, px(5), 0, px(5))
+            setPadding(px(14), 0, px(14), 0)
+            setOnClickListener { watchTutorial() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(20) })
 
         message = label(17f, Color.WHITE).apply { gravity = Gravity.CENTER; maxLines = 8 }
         action = button("")
@@ -93,6 +102,12 @@ class MainActivity : Activity() {
         })
         setContentView(root)
         if (state == null && !Prefs.tutorialSeen) showTutorial()
+    }
+
+    /** Asking for the tutorial also brings back the tips for the next songs. */
+    private fun watchTutorial() {
+        Prefs.tipsLeft = Prefs.TIP_SONGS
+        showTutorial()
     }
 
     private fun showTutorial() = startActivity(Intent(this, TutorialActivity::class.java))
@@ -138,7 +153,12 @@ class MainActivity : Activity() {
             action.visibility = if (button == null) View.GONE else View.VISIBLE
             action.setOnClickListener { onClick() }
         }
-        center.visibility = if (Playback.lyrics == null) View.VISIBLE else View.GONE
+        val words = if (Playback.lyrics == null && !Playback.settling) View.VISIBLE else View.GONE
+        if (words != center.visibility) {
+            center.visibility = words
+            center.alpha = 0f
+            center.animate().alpha(1f).setDuration(500)
+        }
         demo.visibility = if (s == null) View.VISIBLE else View.GONE
         // Songs without lyrics get the ring, so the words move below it.
         center.gravity = if (s == null) Gravity.CENTER else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
@@ -204,9 +224,10 @@ class MainActivity : Activity() {
             if (v && !Settings.canDrawOverlays(this)) { dialog?.dismiss(); withOverlayPermission { change(true) } } else change(v)
         }
         val swatches = mutableListOf<View>()
+        var automatic: Switch? = null
         fun paint() = swatches.forEach { v ->
             val i = v.tag as Int
-            val t = THEMES[i].let { if (it.dynamic) Dynamic.theme else it }
+            val t = THEMES[i]
             v.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(t.a, t.b)).apply {
                 cornerRadius = dp(12)
                 if (i == Prefs.themeIndex) setStroke(px(3), Color.WHITE) else setStroke(px(1), 0x40ffffff)
@@ -219,7 +240,7 @@ class MainActivity : Activity() {
                 addView(View(context).apply {
                     tag = i
                     contentDescription = t.name
-                    setOnClickListener { Prefs.themeIndex = i; paint() }
+                    setOnClickListener { Prefs.themeIndex = i; automatic?.isChecked = false; paint() }
                     swatches += this
                 }, GridLayout.LayoutParams().apply { width = px(38); height = px(38); setMargins(0, px(6), px(8), px(2)) })
             }
@@ -265,10 +286,10 @@ class MainActivity : Activity() {
             }, wrap(4))
             addView(label(14f, WHITE_70).apply { text = "Clock on the wake screen" })
             addView(clocks)
-            addView(toggle("Turn off lock screen animations", Prefs.still) { Prefs.still = it })
-            addView(toggle("Tutorial tips for the next ${Prefs.TIP_SONGS} songs", Prefs.tipsLeft > 0) { Prefs.tipsLeft = if (it) Prefs.TIP_SONGS else 0 })
-            addView(button("Watch the tutorial").apply { setOnClickListener { dialog?.dismiss(); showTutorial() } }, wrap(0))
-            addView(toggle("Centre the text", Prefs.centered) { Prefs.centered = it })
+            addView(toggle("Calm mode", Prefs.still) { Prefs.still = it })
+            addView(toggle("Extreme lock mode", Prefs.extremeLock) { Prefs.extremeLock = it })
+            addView(label(14f, WHITE_70).apply { maxLines = 2; text = "When locked, ignores every touch except unlocking. Off keeps basic controls." })
+            addView(button("Watch the tutorial").apply { setOnClickListener { dialog?.dismiss(); watchTutorial() } }, wrap(0))
             addView(label(14f, WHITE_70).apply { text = "Text size" })
             addView(SeekBar(context).apply {
                 min = 18; max = 48; progress = Prefs.textSize
@@ -281,16 +302,7 @@ class MainActivity : Activity() {
             addView(toggle("Show lyrics", Prefs.showLyrics) { Playback.showLyrics(it) })
             addView(label(14f, WHITE_70).apply { text = "Songs without lyrics" })
             addView(choice(listOf("Lines", "Arcs"), if (Prefs.ringLines) 0 else 1) { Prefs.ringLines = it == 0 })
-            addView(label(14f, WHITE_70).apply { text = "Height of the ring's waves" })
-            addView(choice(listOf("Log", "Both", "Linear"), Prefs.ringHeight) { Prefs.ringHeight = it })
-            addView(label(14f, WHITE_70).apply { text = "Background: dynamic" })
-            addView(label(15f, Color.WHITE).apply {
-                text = "From the album cover, moving with the lyrics"
-                gravity = Gravity.CENTER
-                tag = THEMES.indexOfFirst { it.dynamic }
-                setOnClickListener { Prefs.themeIndex = tag as Int; paint() }
-                swatches += this
-            }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(6); bottomMargin = px(12) })
+            addView(toggle("Automatic background", Prefs.automatic) { Prefs.automatic = it; paint() }.also { automatic = it })
             addView(label(14f, WHITE_70).apply { text = "Background: gradients" })
             addView(palette(solid = false))
             addView(label(14f, WHITE_70).apply { text = "Background: solid colours"; setPadding(0, px(12), 0, 0) })

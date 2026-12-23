@@ -41,18 +41,18 @@ class Tremor(private val bands: Int, before: Tremor? = null) {
     private var peak = 6f
     private var signal = 0f
 
-    /** One reading of the sensor, in m/s², at [time] in nanoseconds. [linear] is as in [Prefs.ringHeight], 0 to 1. */
-    fun add(time: Long, x: Float, y: Float, z: Float, linear: Float) {
+    /** One reading of the sensor, in m/s², at [time] in nanoseconds. */
+    fun add(time: Long, x: Float, y: Float, z: Float) {
         val dt = (time - last) / 1e9
         last = time
         if (dt <= 0 || dt > .1) { count = 0; gap = 0.0; signal = 0f; music = false } // the first one, or a break
         else gap = if (gap == 0.0) dt else gap + (dt - gap) * .02
         val i = count++ % N
         past[0][i] = x; past[1][i] = y; past[2][i] = z
-        if (count >= 2 * N && count % HOP == 0) analyse((HOP * gap).toFloat(), linear)
+        if (count >= 2 * N && count % HOP == 0) analyse((HOP * gap).toFloat())
     }
 
-    private fun analyse(dt: Float, linear: Float) {
+    private fun analyse(dt: Float) {
         val now = FloatArray(BINS)
         for (axis in past) {
             val mean = axis.average().toFloat()
@@ -103,7 +103,7 @@ class Tremor(private val bands: Int, before: Tremor? = null) {
             val d = db[k] + (db[min(k + 1, BINS - 1)] - db[k]) * (at - k)
             val byEar = (d / peak).coerceIn(0f, 1f)
             val plain = if (d <= 0) 0f else 10f.pow((d - peak) / 20).coerceIn(0f, 1f)
-            out[b] = if (moving) levels[b] * .8f else byEar + (plain - byEar) * linear
+            out[b] = if (moving) levels[b] * .8f else (byEar + plain) / 2 // quiet parts show, and loud ones stand out
         }
         levels = out
     }
@@ -136,7 +136,7 @@ object Shake {
     private val listener = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
             val t = tremor ?: return
-            t.add(e.timestamp, e.values[0], e.values[1], e.values[2], Prefs.ringHeight / 2f)
+            t.add(e.timestamp, e.values[0], e.values[1], e.values[2])
         }
         override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
     }
