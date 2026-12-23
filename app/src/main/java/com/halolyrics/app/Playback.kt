@@ -48,6 +48,8 @@ object Playback {
         return (s.position + moved) / 1000.0 + Prefs.offset
     }
 
+    fun play() { demo?.let { if (!it.playing) togglePlay() } ?: controller?.transportControls?.play() }
+    fun pause() { demo?.let { if (it.playing) togglePlay() } ?: controller?.transportControls?.pause() }
     fun togglePlay() {
         demo?.let { it.toggle(); changed(); return }
         controller?.transportControls?.run { if (playing) pause() else play() }

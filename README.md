@@ -26,6 +26,7 @@ Needs JDK 21 and the Android SDK (platform 35), with the SDK's path in `local.pr
 
 Android doesn't let apps handle the power button. With "Take over the screen on wake" turned on, the app opens its lyrics
 screen as the display goes off during a song, so it is what you see when the phone wakes. Swipe up to close it.
+There, tap to pause, double tap to play, and triple tap for the previous song.
 
 ## Lyrics
 
