@@ -1,6 +1,7 @@
 package com.halolyrics.app
 
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.PlaybackState
@@ -63,6 +64,17 @@ object Playback {
         jumpedAt = SystemClock.elapsedRealtime()
         c.transportControls.seekTo(((t - Prefs.offset) * 1000).toLong().coerceAtLeast(0))
         changed()
+    }
+
+    // Volume, of this phone or of the speaker the music is cast to
+
+    private val remote get() = controller?.takeIf {
+        demo == null && it.playbackInfo?.playbackType == MediaController.PlaybackInfo.PLAYBACK_TYPE_REMOTE
+    }
+    fun maxVolume(audio: AudioManager) = remote?.playbackInfo?.maxVolume ?: audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    fun volume(audio: AudioManager) = remote?.playbackInfo?.currentVolume ?: audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+    fun setVolume(audio: AudioManager, v: Int) {
+        remote?.setVolumeTo(v, 0) ?: runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0) }
     }
 
     // Players

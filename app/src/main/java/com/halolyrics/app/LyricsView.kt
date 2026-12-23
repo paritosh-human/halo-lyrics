@@ -339,16 +339,12 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         }
 
         override fun onScroll(down: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
-            browsing = true
-            scroll = (scroll + dy).coerceIn(middle(rows.first()), middle(rows.last()))
-            invalidate()
+            drag(dy)
             return true
         }
 
         override fun onFling(down: MotionEvent?, e: MotionEvent, vx: Float, vy: Float): Boolean {
-            if (!browsing) return false
-            scroller.fling(0, scroll.toInt(), 0, -vy.toInt(), 0, 0, middle(rows.first()).toInt(), middle(rows.last()).toInt())
-            invalidate()
+            fling(vy)
             return true
         }
 
@@ -363,6 +359,29 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         }
     })
 
+    // Scrolling, also used by a screen that handles the touches itself.
+
+    fun drag(dy: Float) {
+        if (rows.isEmpty() || scroll.isNaN()) return
+        removeCallbacks(goBack)
+        scroller.forceFinished(true)
+        browsing = true
+        scroll = (scroll + dy).coerceIn(middle(rows.first()), middle(rows.last()))
+        invalidate()
+    }
+
+    fun fling(vy: Float) {
+        if (!browsing) return
+        scroller.fling(0, scroll.toInt(), 0, -vy.toInt(), 0, 0, middle(rows.first()).toInt(), middle(rows.last()).toInt())
+        invalidate()
+    }
+
+    /** The finger is up: go back to the current line after a while. */
+    fun release() {
+        removeCallbacks(goBack)
+        if (browsing) postDelayed(goBack, RETURN_AFTER)
+    }
+
     private fun middle(r: Row) = r.top + r.height / 2
 
     @SuppressLint("ClickableViewAccessibility")
@@ -370,9 +389,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         if (!interactive || rows.isEmpty() || scroll.isNaN()) return false
         gestures.onTouchEvent(e)
         removeCallbacks(goBack)
-        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
-            if (browsing) postDelayed(goBack, RETURN_AFTER)
-        }
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) release()
         return true
     }
 
