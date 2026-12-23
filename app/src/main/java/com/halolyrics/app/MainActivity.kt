@@ -191,20 +191,22 @@ class MainActivity : Activity() {
         startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
     }
 
-    /** Asked once: the lyrics can be the first thing on screen after the power button. */
+    /** On by default, but it needs a permission, which is asked for once. */
     private fun offerLockScreen() {
-        if (Prefs.lockOffered || Prefs.lockScreen || !MediaListener.allowed(this)) return
+        if (Prefs.lockOffered || !Prefs.lockScreen || !MediaListener.allowed(this)) return
+        Prefs.lockScreen = true
         Prefs.lockOffered = true
-        darkDialog().setTitle("Lyrics when the screen turns on?")
-            .setMessage("While music plays, pressing the power button can open straight to your lyrics. Swipe up to get to your phone.")
-            .setNegativeButton("Not now", null)
-            .setPositiveButton("Turn on") { _, _ -> withOverlayPermission { Prefs.lockScreen = true } }
+        if (Settings.canDrawOverlays(this)) return
+        darkDialog().setTitle("Lyrics when the screen turns on")
+            .setMessage("While music plays, waking your phone opens straight to your lyrics. For that, Android needs you to let Halo Lyrics display over other apps. You can turn this off in settings.")
+            .setNegativeButton("No thanks") { _, _ -> Prefs.lockScreen = false }
+            .setPositiveButton("Allow") { _, _ -> withOverlayPermission {} }
             .show()
     }
 
     /** Also asked once, on a later visit than the offer above. */
     private fun offerBackground() {
-        if (Prefs.backgroundOffered || !Prefs.lockScreen || unrestricted() || !MediaListener.allowed(this)) return
+        if (Prefs.backgroundOffered || !Prefs.lockScreen || !Settings.canDrawOverlays(this) || unrestricted() || !MediaListener.allowed(this)) return
         Prefs.backgroundOffered = true
         askUnrestricted()
     }
@@ -275,7 +277,7 @@ class MainActivity : Activity() {
         val body = column().apply {
             setPadding(px(24), px(8), px(24), px(8))
             addView(toggle("Floating window", Prefs.floating, permitted { Prefs.floating = it }))
-            addView(toggle("Take over the screen on wake", Prefs.lockScreen, permitted { Prefs.lockScreen = it }))
+            addView(toggle("Take over the screen on wake", Prefs.lockScreen && Settings.canDrawOverlays(this@MainActivity), permitted { Prefs.lockScreen = it }))
             addView(label(14f, WHITE_70).apply { text = "Clock on the wake screen" })
             addView(clocks)
             addView(toggle("Tutorial tips for the next ${Prefs.TIP_SONGS} songs", Prefs.tipsLeft > 0) { Prefs.tipsLeft = if (it) Prefs.TIP_SONGS else 0 })

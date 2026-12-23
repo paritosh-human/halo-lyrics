@@ -27,7 +27,7 @@ Needs JDK 21 and the Android SDK (platform 35), with the SDK's path in `local.pr
 
 ## Taking over the screen
 
-Android doesn't let apps handle the power button. With "Take over the screen on wake" turned on, the app opens its lyrics
+Android doesn't let apps handle the power button. With "Take over the screen on wake", which is on by default, the app opens its lyrics
 screen as the display goes off during a song, so it is what you see when the phone wakes. Swipe up from the song
 name at the bottom to close it.
 

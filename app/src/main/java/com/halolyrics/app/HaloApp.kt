@@ -94,8 +94,9 @@ object Prefs {
     var floating: Boolean
         get() = p.getBoolean("floating", false)
         set(v) = put { putBoolean("floating", v) }
+    /** On unless turned down. Older versions asked first and saved only a yes, so having been asked without one is a no. */
     var lockScreen: Boolean
-        get() = p.getBoolean("lock", false)
+        get() = p.getBoolean("lock", !lockOffered)
         set(v) = put { putBoolean("lock", v) }
     var clockIndex: Int
         get() = p.getInt("clock", 0).coerceIn(CLOCKS.indices)
