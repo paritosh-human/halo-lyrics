@@ -106,7 +106,7 @@ object Prefs {
     var extremeLock: Boolean
         get() = p.getBoolean("extremeLock", false)
         set(v) = put { putBoolean("extremeLock", v) }
-    /** The album art, clock and controls are at the bottom, and the lyrics come down from the top. */
+    /** The album art and the controls are at the bottom, and the lyrics come down from the top. */
     var invert: Boolean
         get() = p.getBoolean("invert", false)
         set(v) = put { putBoolean("invert", v) }

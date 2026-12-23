@@ -81,13 +81,16 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
     /** How far down the middle of the ring is, or NaN for its usual place. */
     var ringAt by ring::at
 
-    /** Where the album art ends, in pixels from the top. The line next to it covers it by half a letter at most. */
+    /** Where the lyrics stop next to the album art, in pixels from the top. The nearest line passes it by half a letter at most. */
     var floor = Float.NaN
         set(v) { if (v != field) { field = v; invalidate() } }
     /** No glow, dust or gliding: the current line is white, and the next one takes its place at once. */
     var still = false
         set(v) { if (v != field) { field = v; ring.still = v; invalidate() } }
 
+    /** Lines fade out before they reach this, in pixels from the top. */
+    var roof = 0f
+        set(v) { if (v != field) { field = v; invalidate() } }
     private var em = 0f
     /** 1 when later lines are further down, -1 when they are further up. */
     private val way get() = if (Prefs.invert) -1 else 1
@@ -221,7 +224,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
             val sung = !browsing && leaving == 0f && r.plan.active && i <= active && t < r.plan.end && (floor.isNaN() || i >= low || t >= r.plan.gone)
             r.free += ((if (sung) 1f else 0f) - r.free) * (if (still) 1f else 1 - exp(-dt * 9))
             val above = if (floor.isNaN()) 1f else (1 - (if (way > 0) base - y else y + r.height - base) / (r.fs * 1.2f)).coerceIn(0f, 1f)
-            val fade = (min(middle, height - middle) / (height * .22f)).coerceIn(0f, 1f) * (above + (1 - above) * r.free) * presence
+            val fade = (min(middle - roof, height - middle) / (height * .22f)).coerceIn(0f, 1f) * (above + (1 - above) * r.free) * presence
             if (fade <= 0f) return@forEachIndexed
             canvas.save()
             canvas.translate(0f, y)

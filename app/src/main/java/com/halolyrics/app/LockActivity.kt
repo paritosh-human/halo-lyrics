@@ -425,16 +425,20 @@ class LockActivity : Activity() {
     private fun place() {
         background.lift = lift
         val h = root.height
-        lyrics.floor = background.artEdge(root.width, h) - lyrics.top // the lyrics begin at the picture, with or without the clock
+        val edge = background.artEdge(root.width, h)
         val gone = 1 - peek
+        val top = root.paddingTop + dp(20)
+        clock.translationY = top - lift * h * .16f * gone * gone * gone
+        val under = top + (if (clock.visibility == View.GONE) 0 else clock.height) + dp(4)
         if (Prefs.invert) {
-            clock.translationY = h * (.55f + .06f * lift * gone * gone * gone)
+            // The clock takes the lyrics' space at the top, so they reach down to the middle of the album art while it shows.
+            val middle = background.artCentre(h)
+            lyrics.floor = middle + (edge - middle) * lift - lyrics.top
+            lyrics.roof = (under - lyrics.top) * max(1 - lift, peek)
             tip.translationY = song.top - dp(8) - tip.height
             volumeBar.translationY = tip.translationY - volumeBar.height
         } else {
-            val top = root.paddingTop + dp(20)
-            clock.translationY = top - lift * h * .16f * gone * gone * gone
-            val under = top + (if (clock.visibility == View.GONE) 0 else clock.height) + dp(4)
+            lyrics.floor = edge - lyrics.top // the lyrics begin at the picture, with or without the clock
             tip.translationY = under + lift * (root.paddingTop + dp(4) - under)
             volumeBar.translationY = tip.translationY + tip.height
         }

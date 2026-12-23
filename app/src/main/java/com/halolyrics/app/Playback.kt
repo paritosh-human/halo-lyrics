@@ -232,7 +232,7 @@ object Playback {
         changed()
     }
 
-    private const val SETTLE = 1000L
+    private const val SETTLE = 3000L
 
     // Demo
 

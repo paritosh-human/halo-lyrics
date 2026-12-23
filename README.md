@@ -51,13 +51,13 @@ Settings has a choice of clocks for it.
 
 Lyrics come from [LRCLIB](https://lrclib.net). The app sends it the title and artist of whatever is playing, and keeps found lyrics on
 the phone. Where LRCLIB has word timing it is used; otherwise word times are estimated from each line's time.
-A new song starts with an empty screen while its lyrics are looked up. The ring fades in if there are none after a second.
+A new song starts with an empty screen while its lyrics are looked up. The ring fades in if there are none after 3 seconds.
 With "Show lyrics" turned off in settings, nothing is looked up and every song gets the ring.
 The ring moves to the beat it feels through the motion sensor when the phone's own speaker plays loud enough. With headphones, or at a low volume, it
 breathes slowly instead. The app has no microphone access, and nothing the sensor feels is stored or sent.
 
-"Invert" in settings turns the layout upside down: the album cover, clock and controls are at the bottom, within reach of the thumb, and the lyrics
-come down from the top. The halves for the music and the lyrics change places too.
+"Invert" in settings turns the layout upside down: the album cover and the controls are at the bottom, within reach of the thumb, and the lyrics
+come down from the top. While the clock shows at the top, they reach halfway down the album cover. The halves for the music and the lyrics change places too.
 
 "Calm mode" in settings keeps this screen still: no glow, dust, moving colours or sliding.
 

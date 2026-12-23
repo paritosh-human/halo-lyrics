@@ -36,6 +36,10 @@ class TutorialActivity : Activity() {
         setContentView(Stage(this) { finish() })
     }
 
+    // The floating window would cover it.
+    override fun onStart() { super.onStart(); Overlay.screenShown() }
+    override fun onStop() { Overlay.screenHidden(); super.onStop() }
+
     override fun finish() {
         Prefs.tutorialSeen = true
         super.finish()
@@ -311,12 +315,16 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
     private fun next() = if (invert) -gap() else gap()
     private fun onMusic() = (y0 < height / 2f) != invert
     /** Strokes are laid out for the upright screen. Those that start at the song name are the same in both. */
-    private fun fingerAt(s: Stroke, y: Float) = if (y == 1f) songY else height * if (invert && s.y0 != 1f) 1 - y else y
-    private fun focusY() = height * if (invert) .38f + .1f * lift else .62f - .1f * lift
+    private fun fingerAt(s: Stroke, y: Float) = if (y == 1f) songY else when {
+        !invert || s.y0 == 1f -> height * y
+        step == Step.JUMP -> focusY() - 2 * gap()
+        else -> height * (1 - y + if (step == Step.SCROLL) .05f else 0f)
+    }
+    private fun focusY() = height * if (invert) .6f - .12f * lift else .62f - .1f * lift
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
-        card.translationY = if (invert) maxOf(height * .17f - card.height / 2f, topInset + context.dp(48)) else height * .83f - card.height / 2f
+        card.translationY = if (invert) maxOf(height * .25f - card.height / 2f, height * .19f) else height * .83f - card.height / 2f
     }
 
     override fun onDraw(c: Canvas) {
@@ -396,7 +404,7 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
         paint.typeface = Typeface.DEFAULT
         paint.textSize = sp(64f)
         paint.color = Color.WHITE.faded(alpha * (1 - lift * 1.25f))
-        c.drawText("10:24", mid, height * if (invert) .62f + .06f * lift else .21f - .14f * lift, paint)
+        c.drawText("10:24", mid, height * if (invert) .165f - .1f * lift else .21f - .14f * lift, paint)
         // Volume
         if (volumeShown > 0) {
             val w = context.dp(200)
@@ -413,7 +421,7 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
         paint.textSize = minOf(sp(22f), width * .06f)
         LINES.forEachIndexed { i, text ->
             val y = focusY() + (i - scroll) * next()
-            val half = height * if (invert) .5f + .1f * lift else .5f - .1f * lift
+            val half = height * if (invert) .68f - .08f * lift else .5f - .1f * lift
             val edge = (if (invert) minOf(half - y, y - card.y - card.height) else minOf(y - half, card.y - y)) / (height * .05f)
             val strength = if (i == line) 1f else if (i < line && !scrolling) .12f else .42f
             paint.color = Color.WHITE.faded(alpha * strength * edge.coerceIn(0f, 1f))

@@ -47,6 +47,9 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
     /** Where the album art ends for the eye right now, on a background of this size. */
     fun artEdge(w: Int, h: Int) = artSide(w, h, lift, .5f - EDGE / 4)
 
+    /** The middle of the album art before it makes room, on a background of this height. */
+    fun artCentre(h: Int) = artMiddle(h, 0f)
+
     /** Album art beside the current line: washed out, faint, and melting into the background at its edges. */
     private fun drawArt(c: Canvas) {
         val art = Playback.art
