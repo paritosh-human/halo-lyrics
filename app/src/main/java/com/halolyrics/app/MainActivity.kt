@@ -196,7 +196,7 @@ class MainActivity : Activity() {
         fun paint() = swatches.forEach { v ->
             val i = v.tag as Int
             val t = THEMES[i]
-            v.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(t.a, if (t.solid) t.a else t.b)).apply {
+            v.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(t.a, t.b)).apply {
                 cornerRadius = dp(12)
                 if (i == Prefs.themeIndex) setStroke(px(3), Color.WHITE) else setStroke(px(1), 0x40ffffff)
             }

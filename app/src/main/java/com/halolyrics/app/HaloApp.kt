@@ -12,29 +12,35 @@ class HaloApp : Application() {
     }
 }
 
-/** A gradient of [a] and [b] over [base], or just [base] when [solid]. Words glow in [accent] and [b] either way. */
-class Theme(val name: String, val a: Int, val b: Int, val base: Int, val accent: Int, val solid: Boolean = false)
+/**
+ * A gradient of [a] and [b] over [base], or just [base] when [solid]. Words glow and dissolve in [accent] and [glow],
+ * so [glow] has to stand out from the background.
+ */
+class Theme(
+    val name: String, val a: Int, val b: Int, val base: Int, val accent: Int,
+    val glow: Int = b, val solid: Boolean = false,
+)
 
-private fun theme(name: String, a: Long, b: Long, base: Long, accent: Long) =
-    Theme(name, a.toInt(), b.toInt(), base.toInt(), accent.toInt())
+private fun theme(name: String, a: Long, b: Long, base: Long, accent: Long, glow: Long = b) =
+    Theme(name, a.toInt(), b.toInt(), base.toInt(), accent.toInt(), glow.toInt())
 
 private fun solid(name: String, color: Long, glow: Long, accent: Long) =
-    Theme(name, color.toInt(), glow.toInt(), color.toInt(), accent.toInt(), solid = true)
+    Theme(name, color.toInt(), color.toInt(), color.toInt(), accent.toInt(), glow.toInt(), solid = true)
 
 /** The chosen one is saved by its place in this list, so only add to the end. */
 val THEMES = listOf(
     theme("Aurora", 0xff5b2be0, 0xffe0398f, 0xff140a2e, 0xffffd6f3),
-    theme("Ember", 0xffff6a00, 0xffc3002f, 0xff1d0606, 0xffffe0b3),
+    theme("Ember", 0xffff6a00, 0xffc3002f, 0xff1d0606, 0xffffe0b3, 0xffffb347),
     theme("Lagoon", 0xff00b3a4, 0xff2a5bd7, 0xff04141f, 0xffc8fff6),
     theme("Citrus", 0xffe8c547, 0xff3fb36b, 0xff0d1a0c, 0xfffbffc8),
-    theme("Dusk", 0xffff7eb3, 0xff6a4cff, 0xff120a24, 0xffffe3f1),
+    theme("Dusk", 0xffff7eb3, 0xff6a4cff, 0xff120a24, 0xffffe3f1, 0xffc4b0ff),
     theme("Frost", 0xff7fd3ff, 0xffb9a6ff, 0xff0a1020, 0xffeaf7ff),
     theme("Neon", 0xff00ff9d, 0xffff00c8, 0xff05010c, 0xffb6ffe5),
-    theme("Mono", 0xff3a3a3a, 0xff1b1b1b, 0xff050505, 0xffffffff),
-    theme("Sunset", 0xffff9a3c, 0xffd6336c, 0xff1f0a1c, 0xffffe8c7),
+    theme("Mono", 0xff3a3a3a, 0xff1b1b1b, 0xff050505, 0xffffffff, 0xffb0b0b0),
+    theme("Sunset", 0xffff9a3c, 0xffd6336c, 0xff1f0a1c, 0xffffe8c7, 0xffff8fa3),
     theme("Ocean", 0xff0077b6, 0xff00b4d8, 0xff03122b, 0xffcaf0f8),
     theme("Forest", 0xff2d6a4f, 0xff95a13c, 0xff07150e, 0xffe3f9c8),
-    theme("Grape", 0xff7b2cbf, 0xff3c1f8f, 0xff10061f, 0xffe8d3ff),
+    theme("Grape", 0xff7b2cbf, 0xff3c1f8f, 0xff10061f, 0xffe8d3ff, 0xffb07cff),
     solid("Black", 0xff000000, 0xff8a5cff, 0xfff1e8ff),
     solid("Charcoal", 0xff1f2125, 0xff6ea8fe, 0xffe6f0ff),
     solid("Navy", 0xff0b1f3f, 0xff3d8bff, 0xffd9e8ff),

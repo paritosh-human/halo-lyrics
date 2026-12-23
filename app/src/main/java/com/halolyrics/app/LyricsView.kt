@@ -100,7 +100,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         dots.indices.forEach { dots[it] = dot(color(it)) }
     }
 
-    private fun color(i: Int) = if (i == 0) Prefs.theme.accent else Prefs.theme.b
+    private fun color(i: Int) = if (i == 0) Prefs.theme.accent else Prefs.theme.glow
 
     /** Wrap one line's words to the view's width, shrinking the line if a single word is too wide. */
     private fun lay(line: Line, size: Float): Row {
@@ -244,7 +244,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         box.set(floor(box.left), floor(box.top), ceil(box.right), ceil(box.bottom))
         val layer = c.saveLayer(box, null)
         text.color = alpha(Prefs.theme.accent, fade)
-        for ((radius, col) in arrayOf(1f to Prefs.theme.b, .6f to Prefs.theme.accent, .2f to Prefs.theme.accent)) {
+        for ((radius, col) in arrayOf(1f to Prefs.theme.glow, .6f to Prefs.theme.accent, .2f to Prefs.theme.accent)) {
             text.setShadowLayer(radius * em, 0f, 0f, alpha(col, fade))
             c.drawText(s, x, y, text)
         }
