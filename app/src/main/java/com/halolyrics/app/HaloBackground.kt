@@ -20,7 +20,7 @@ import android.os.SystemClock
 import kotlin.math.max
 import kotlin.math.min
 
-/** The current theme's two soft lights over its dark base colour. */
+/** The current theme: two soft lights over a dark base colour, or one solid colour. */
 class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 255, private val showArt: Boolean = false) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val artPaint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -84,8 +84,10 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
         paint.color = t.base
         paint.alpha = alpha
         fill(null)
-        light(.9f, .9f, t.b)
-        light(.2f, .1f, t.a)
+        if (!t.solid) {
+            light(.9f, .9f, t.b)
+            light(.2f, .1f, t.a)
+        }
         if (showArt) drawArt(canvas)
     }
 

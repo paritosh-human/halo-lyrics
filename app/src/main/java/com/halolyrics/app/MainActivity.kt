@@ -1,5 +1,6 @@
 package com.halolyrics.app
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ComponentName
@@ -8,6 +9,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
@@ -17,7 +19,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
+import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -99,7 +101,9 @@ class MainActivity : Activity() {
         if (Settings.canDrawOverlays(this)) pending?.invoke()
         pending = null
         render()
+        MediaListener.wake(this)
         offerLockScreen()
+        offerBackground()
     }
 
     override fun onStop() {
@@ -172,6 +176,13 @@ class MainActivity : Activity() {
             .show()
     }
 
+    /** Also asked once, on a later visit than the offer above. */
+    private fun offerBackground() {
+        if (Prefs.backgroundOffered || !Prefs.lockScreen || unrestricted() || !MediaListener.allowed(this)) return
+        Prefs.backgroundOffered = true
+        askUnrestricted()
+    }
+
     private fun settingsDialog() {
         var dialog: AlertDialog? = null
         fun toggle(text: String, on: Boolean, change: (Boolean) -> Unit) = Switch(this).apply {
@@ -181,16 +192,26 @@ class MainActivity : Activity() {
         fun permitted(change: (Boolean) -> Unit): (Boolean) -> Unit = { v ->
             if (v && !Settings.canDrawOverlays(this)) { dialog?.dismiss(); withOverlayPermission { change(true) } } else change(v)
         }
-        val swatches = row()
-        THEMES.forEachIndexed { i, t ->
-            swatches.addView(View(this).apply {
-                contentDescription = "${t.name} theme"
-                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(t.a, t.b)).apply {
-                    cornerRadius = dp(12)
-                    if (i == Prefs.themeIndex) setStroke(px(3), t.accent)
-                }
-                setOnClickListener { Prefs.themeIndex = i; dialog?.dismiss() }
-            }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginEnd = px(8) })
+        val swatches = mutableListOf<View>()
+        fun paint() = swatches.forEach { v ->
+            val i = v.tag as Int
+            val t = THEMES[i]
+            v.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(t.a, if (t.solid) t.a else t.b)).apply {
+                cornerRadius = dp(12)
+                if (i == Prefs.themeIndex) setStroke(px(3), Color.WHITE) else setStroke(px(1), 0x40ffffff)
+            }
+        }
+        fun palette(solid: Boolean) = GridLayout(this).apply {
+            columnCount = 6
+            THEMES.forEachIndexed { i, t ->
+                if (t.solid != solid) return@forEachIndexed
+                addView(View(context).apply {
+                    tag = i
+                    contentDescription = t.name
+                    setOnClickListener { Prefs.themeIndex = i; paint() }
+                    swatches += this
+                }, GridLayout.LayoutParams().apply { width = px(38); height = px(38); setMargins(0, px(6), px(8), px(2)) })
+            }
         }
         val body = column().apply {
             setPadding(px(24), px(8), px(24), px(8))
@@ -206,10 +227,28 @@ class MainActivity : Activity() {
                     override fun onStopTrackingTouch(b: SeekBar) {}
                 })
             }, LinearLayout.LayoutParams(-1, px(48)))
-            addView(HorizontalScrollView(context).apply { addView(swatches) })
+            addView(label(14f, WHITE_70).apply { text = "Background: gradients" })
+            addView(palette(solid = false))
+            addView(label(14f, WHITE_70).apply { text = "Background: solid colours"; setPadding(0, px(12), 0, 0) })
+            addView(palette(solid = true))
+            if (!unrestricted()) addView(button("Let it run in the background").apply {
+                setOnClickListener { dialog?.dismiss(); askUnrestricted() }
+            }, wrap(16))
         }
         dialog = darkDialog().setTitle("Settings").setView(ScrollView(this).apply { addView(body) })
             .setPositiveButton("Done", null).show()
+        paint()
+        dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND) // so the new background shows
+    }
+
+    /** Without battery optimisation, a sleeping phone still lets the app look up the next song's lyrics. */
+    private fun unrestricted() = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+    @SuppressLint("BatteryLife")
+    private fun askUnrestricted() {
+        runCatching {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }.onFailure { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
     }
 
     private fun searchDialog() {

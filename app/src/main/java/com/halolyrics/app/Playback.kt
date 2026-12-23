@@ -27,6 +27,7 @@ object Playback {
     private var jumpedTo = 0.0
     private var jumpedAt = -10_000L
     private val lookup = Runnable { find() }
+    private var failures = 0
 
     fun listen(l: () -> Unit) { listeners += l }
     fun unlisten(l: () -> Unit) { listeners -= l }
@@ -111,6 +112,7 @@ object Playback {
         if (next != song) {
             song = next
             jumpedAt = -10_000L
+            failures = 0
             lyrics = null
             main.removeCallbacks(lookup)
             status = if (next == null) Status.IDLE else Status.SEARCHING
@@ -129,7 +131,11 @@ object Playback {
         find()
     }
 
+    /** A sleeping phone can cut off the network, so try again when it wakes. */
+    fun woke() { if (status == Status.OFFLINE) retry() }
+
     private fun find() {
+        main.removeCallbacks(lookup)
         val s = song ?: return
         network.execute {
             val result = runCatching {
@@ -146,6 +152,7 @@ object Playback {
                     m?.instrumental == true -> Status.INSTRUMENTAL
                     else -> Status.NOT_FOUND
                 }
+                if (status == Status.OFFLINE && failures++ < 5) main.postDelayed(lookup, 15_000L * failures)
                 changed()
             }
         }

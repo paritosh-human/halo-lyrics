@@ -12,11 +12,16 @@ class HaloApp : Application() {
     }
 }
 
-class Theme(val name: String, val a: Int, val b: Int, val base: Int, val accent: Int)
+/** A gradient of [a] and [b] over [base], or just [base] when [solid]. Words glow in [accent] and [b] either way. */
+class Theme(val name: String, val a: Int, val b: Int, val base: Int, val accent: Int, val solid: Boolean = false)
 
 private fun theme(name: String, a: Long, b: Long, base: Long, accent: Long) =
     Theme(name, a.toInt(), b.toInt(), base.toInt(), accent.toInt())
 
+private fun solid(name: String, color: Long, glow: Long, accent: Long) =
+    Theme(name, color.toInt(), glow.toInt(), color.toInt(), accent.toInt(), solid = true)
+
+/** The chosen one is saved by its place in this list, so only add to the end. */
 val THEMES = listOf(
     theme("Aurora", 0xff5b2be0, 0xffe0398f, 0xff140a2e, 0xffffd6f3),
     theme("Ember", 0xffff6a00, 0xffc3002f, 0xff1d0606, 0xffffe0b3),
@@ -26,6 +31,18 @@ val THEMES = listOf(
     theme("Frost", 0xff7fd3ff, 0xffb9a6ff, 0xff0a1020, 0xffeaf7ff),
     theme("Neon", 0xff00ff9d, 0xffff00c8, 0xff05010c, 0xffb6ffe5),
     theme("Mono", 0xff3a3a3a, 0xff1b1b1b, 0xff050505, 0xffffffff),
+    theme("Sunset", 0xffff9a3c, 0xffd6336c, 0xff1f0a1c, 0xffffe8c7),
+    theme("Ocean", 0xff0077b6, 0xff00b4d8, 0xff03122b, 0xffcaf0f8),
+    theme("Forest", 0xff2d6a4f, 0xff95a13c, 0xff07150e, 0xffe3f9c8),
+    theme("Grape", 0xff7b2cbf, 0xff3c1f8f, 0xff10061f, 0xffe8d3ff),
+    solid("Black", 0xff000000, 0xff8a5cff, 0xfff1e8ff),
+    solid("Charcoal", 0xff1f2125, 0xff6ea8fe, 0xffe6f0ff),
+    solid("Navy", 0xff0b1f3f, 0xff3d8bff, 0xffd9e8ff),
+    solid("Teal", 0xff0b3b3c, 0xff1fc7b6, 0xffd2fff8),
+    solid("Green", 0xff12331f, 0xff4fc26b, 0xffdcffe0),
+    solid("Plum", 0xff35133f, 0xffd353e0, 0xffffdcff),
+    solid("Wine", 0xff470f20, 0xffff5277, 0xffffdce3),
+    solid("Brown", 0xff3a2417, 0xffff9d4d, 0xffffe9d3),
 )
 
 object Prefs {
@@ -56,6 +73,9 @@ object Prefs {
     var lockOffered: Boolean
         get() = p.getBoolean("lockOffered", false)
         set(v) { p.edit().putBoolean("lockOffered", v).apply() }
+    var backgroundOffered: Boolean
+        get() = p.getBoolean("backgroundOffered", false)
+        set(v) { p.edit().putBoolean("backgroundOffered", v).apply() }
     /** Seconds the lyrics run ahead of the player. */
     var offset: Float
         get() = p.getFloat("offset", 0f)

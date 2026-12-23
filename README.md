@@ -17,6 +17,7 @@ Needs JDK 21 and the Android SDK (platform 35), with the SDK's path in `local.pr
 
 - **Notification access** is how Android lets an app see other apps' playback. Notifications are not read.
 - **Display over other apps** is needed for the floating window and the lock-screen view.
+- **Unrestricted battery use** is optional. It lets the app look up lyrics while the phone sleeps.
 - If the APK was installed from a file, Android may block notification access at first. Open App info, then the
   three-dot menu, then "Allow restricted settings".
 - Some phones, such as Xiaomi, also have a "Show on lock screen" permission in App info.

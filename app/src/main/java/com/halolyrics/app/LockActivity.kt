@@ -49,7 +49,6 @@ class LockActivity : Activity() {
             true
         }
         setContentView(root)
-        showing = true
         Playback.listen(onChange)
         onChange()
     }
@@ -69,14 +68,12 @@ class LockActivity : Activity() {
         super.onStop()
     }
 
+    /** Going home closes it, so it doesn't linger behind other apps. */
+    override fun onUserLeaveHint() = finish()
+
     override fun onDestroy() {
         Playback.unlisten(onChange)
-        showing = false
         super.onDestroy()
-    }
-
-    companion object {
-        var showing = false; private set
     }
 
     private fun label(size: Float, color: Int) = TextView(this).apply {
