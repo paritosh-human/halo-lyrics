@@ -87,6 +87,7 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
     private var lastTap = 0L
     private var lastSide = 9
     private var volume0 = 0f
+    private val invert = Prefs.invert
 
     // The stand-in screen
     private var playing = true
@@ -157,8 +158,8 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
         praised = false
         time = 0f; rest = 0f; stroke = -1; strokesDone = 0
         reset()
-        title.text = s?.title ?: "That's everything"
-        detail.text = s?.detail ?: "Play a song, turn the screen off and on, and try it. You can watch this again from settings."
+        title.text = s?.title?.let(::turned) ?: "That's everything"
+        detail.text = s?.detail?.let(::turned) ?: "Play a song, turn the screen off and on, and try it. You can watch this again from settings."
         start.visibility = if (s == null) VISIBLE else GONE
         skip.visibility = if (s == null) GONE else VISIBLE
         lock.isEnabled = s == Step.LOCK || s == Step.UNLOCK
@@ -225,13 +226,13 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
     private fun drag(x: Float, to: Float) {
         if (!moved && hypot(x - x0, to - y0) > context.dp(12)) { moved = true; sideways = abs(x - x0) > abs(to - y0) }
         if (moved) when (step) {
-            Step.VOLUME -> if (y0 < height / 2f && !sideways) {
+            Step.VOLUME -> if (onMusic() && !sideways) {
                 volume = (volume0 + (y0 - to) / (height * .4f)).coerceIn(0f, 1f)
                 volumeShown = 1.4f
             }
-            Step.SCROLL -> if (y0 > height / 2f) {
+            Step.SCROLL -> if (!onMusic()) {
                 scrolling = true
-                scroll = (scroll + (y - to) / gap()).coerceIn(0f, LINES.size - 1f)
+                scroll = (scroll + (y - to) / next()).coerceIn(0f, LINES.size - 1f)
             }
             Step.CLOSE -> if (y0 > songY - context.dp(40)) away = ((y0 - to) / height).coerceAtLeast(0f)
             else -> {}
@@ -241,24 +242,24 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
 
     /** Whether that was the step's gesture. Null when it may still become one. */
     private fun release(x: Float): Boolean? {
-        val top = y0 < height / 2f
+        val music = onMusic()
         val side = if (x < width / 3f) -1 else if (x > width * 2 / 3f) 1 else 0
         val now = SystemClock.uptimeMillis()
         val second = !moved && now - lastTap < 400 && side == lastSide
-        val tap = top && !moved
+        val tap = music && !moved
         if (!moved) { lastTap = if (second) 0 else now; lastSide = side }
         return when (step) {
             Step.PLAY -> tap.also { if (it) { playing = !playing; show(if (playing) "play" else "pause") } }
             Step.LIKE -> if (!tap || side != 0) false else if (!second) null else { show("heart"); true }
             Step.SKIP -> if (!tap || side == 0) false else if (!second) null else { show(if (side > 0) "+10 s" else "\u221210 s", side); true }
-            Step.SONG -> (top && moved && sideways && abs(x - x0) > context.dp(60)).also {
+            Step.SONG -> (music && moved && sideways && abs(x - x0) > context.dp(60)).also {
                 if (it) { song = 1 - song; show(if (x < x0) "Next" else "Previous") }
             }
-            Step.VOLUME -> top && moved && !sideways
-            Step.SCROLL -> !top && moved
+            Step.VOLUME -> music && moved && !sideways
+            Step.SCROLL -> !music && moved
             Step.JUMP -> {
-                val i = (scroll + (y0 - focusY()) / gap()).roundToInt()
-                (!top && !moved && i in LINES.indices && y0 < card.y).also { if (it) line = i }
+                val i = (scroll + (y0 - focusY()) / next()).roundToInt()
+                (!music && !moved && i in LINES.indices && if (invert) y0 > card.y + card.height else y0 < card.y).also { if (it) line = i }
             }
             Step.CLOCK -> (!moved).also { if (it) liftTo = 0f }
             Step.CLOSE -> (away * height > context.dp(60)).also { away = if (it) 1f else 0f }
@@ -278,17 +279,16 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
         time += dt
         val sliding = s == Step.LOCK || s == Step.UNLOCK
         fun px(q: Float) = q * width
-        fun py(q: Float) = if (q == 1f) songY else q * height
         if (stroke < 0 && strokesDone < s.demo.size && time >= s.demo[strokesDone].at) {
             stroke = strokesDone
-            if (!sliding) press(px(s.demo[stroke].x0), py(s.demo[stroke].y0))
+            if (!sliding) press(px(s.demo[stroke].x0), fingerAt(s.demo[stroke], s.demo[stroke].y0))
         }
         if (stroke >= 0) {
             val k = s.demo[stroke]
             val q = ((time - k.at) / k.time).coerceIn(0f, 1f)
             val smooth = q * q * (3 - 2 * q)
             fingerX = px(k.x0 + (k.x1 - k.x0) * smooth)
-            fingerY = py(k.y0) + (py(k.y1) - py(k.y0)) * smooth
+            fingerY = fingerAt(k, k.y0) + (fingerAt(k, k.y1) - fingerAt(k, k.y0)) * smooth
             if (sliding) {
                 fingerX = context.dp(36) + (width - 2 * context.dp(36)) * (k.x0 + (k.x1 - k.x0) * smooth)
                 lock.preview(k.x0 + (k.x1 - k.x0) * smooth)
@@ -307,11 +307,16 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
     private var fingerY = 0f
 
     private fun gap() = height * .062f
-    private fun focusY() = height * (.62f - .28f * lift)
+    /** The way to the next line. */
+    private fun next() = if (invert) -gap() else gap()
+    private fun onMusic() = (y0 < height / 2f) != invert
+    /** Strokes are laid out for the upright screen. Those that start at the song name are the same in both. */
+    private fun fingerAt(s: Stroke, y: Float) = if (y == 1f) songY else height * if (invert && s.y0 != 1f) 1 - y else y
+    private fun focusY() = height * if (invert) .38f + .1f * lift else .62f - .1f * lift
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
-        card.translationY = height * .83f - card.height / 2f
+        card.translationY = if (invert) maxOf(height * .17f - card.height / 2f, topInset + context.dp(48)) else height * .83f - card.height / 2f
     }
 
     override fun onDraw(c: Canvas) {
@@ -359,14 +364,18 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
         paint.color = Prefs.theme.accent.faded(glow)
         val m = context.dp(12)
         val r = context.dp(22)
-        val top = topInset + context.dp(48)
+        // The music half, and the space for the lyrics between the middle and the card
+        val a = if (invert) height * .51f else topInset + context.dp(48)
+        val b = if (invert) songY - context.dp(32) else height * .49f
+        val c0 = if (invert) card.y + card.height + m else height * .51f
+        val c1 = if (invert) height * .49f else card.y - m
         fun zone(x0: Float, y0: Float, x1: Float, y1: Float) { rect.set(x0, y0, x1, y1); c.drawRoundRect(rect, r, r, paint) }
         when (s) {
-            Step.SKIP -> { zone(m, top, width / 3f, height * .49f); zone(width * 2 / 3f, top, width - m, height * .49f) }
-            Step.LIKE -> zone(width / 3f, top, width * 2 / 3f, height * .49f)
-            Step.PLAY, Step.SONG, Step.VOLUME -> zone(m, top, width - m, height * .49f)
-            Step.SCROLL, Step.JUMP -> zone(m, height * .51f, width - m, card.y - m)
-            Step.CLOCK -> zone(m, top, width - m, card.y - m)
+            Step.SKIP -> { zone(m, a, width / 3f, b); zone(width * 2 / 3f, a, width - m, b) }
+            Step.LIKE -> zone(width / 3f, a, width * 2 / 3f, b)
+            Step.PLAY, Step.SONG, Step.VOLUME -> zone(m, a, width - m, b)
+            Step.SCROLL, Step.JUMP -> zone(m, c0, width - m, c1)
+            Step.CLOCK -> zone(m, minOf(a, c0), width - m, maxOf(b, c1))
             Step.LOCK, Step.UNLOCK, Step.CLOSE -> zone(m, songY - context.dp(26), width - m, songY + context.dp(26))
         }
     }
@@ -378,7 +387,8 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
         val mid = width / 2f
         // Album art
         val art = minOf(width * .56f, height * .28f)
-        rect.set(mid - art / 2, height * .19f, mid + art / 2, height * .19f + art)
+        val artTop = height * if (invert) .54f + .04f * lift else .19f - .04f * lift
+        rect.set(mid - art / 2, artTop, mid + art / 2, artTop + art)
         paint.color = Prefs.theme.glow.faded(.16f * alpha)
         c.drawRoundRect(rect, context.dp(16), context.dp(16), paint)
         // Clock
@@ -386,11 +396,11 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
         paint.typeface = Typeface.DEFAULT
         paint.textSize = sp(64f)
         paint.color = Color.WHITE.faded(alpha * (1 - lift * 1.25f))
-        c.drawText("10:24", mid, height * (.21f - .14f * lift), paint)
+        c.drawText("10:24", mid, height * if (invert) .62f + .06f * lift else .21f - .14f * lift, paint)
         // Volume
         if (volumeShown > 0) {
             val w = context.dp(200)
-            val y = height * .245f
+            val y = height * if (invert) .84f else .245f
             val a = alpha * volumeShown.coerceAtMost(.4f) / .4f
             paint.color = Color.WHITE.faded(.25f * a)
             c.drawRoundRect(mid - w / 2, y, mid + w / 2, y + context.dp(4), 9f, 9f, paint)
@@ -402,8 +412,9 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
         paint.typeface = Typeface.DEFAULT_BOLD
         paint.textSize = minOf(sp(22f), width * .06f)
         LINES.forEachIndexed { i, text ->
-            val y = focusY() + (i - scroll) * gap()
-            val edge = minOf(y - height * (.5f - .28f * lift), card.y - y) / (height * .05f)
+            val y = focusY() + (i - scroll) * next()
+            val half = height * if (invert) .5f + .1f * lift else .5f - .1f * lift
+            val edge = (if (invert) minOf(half - y, y - card.y - card.height) else minOf(y - half, card.y - y)) / (height * .05f)
             val strength = if (i == line) 1f else if (i < line && !scrolling) .12f else .42f
             paint.color = Color.WHITE.faded(alpha * strength * edge.coerceIn(0f, 1f))
             c.drawText(text, width * .08f, y + paint.textSize * .35f, paint)
@@ -421,7 +432,7 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
         if (flashAge > 1) return
         val a = (if (flashAge < .65f) 1f else (1 - flashAge) / .35f).coerceIn(0f, 1f)
         val x = width * (.5f + .33f * flashSide)
-        val y = height * .34f
+        val y = height * if (invert) .72f else .34f
         val picture = when (flash) { "heart" -> heart; "pause" -> pause; "play" -> play; else -> null }
         if (picture != null) {
             val w = context.dp(44) * (.8f + .2f * (flashAge / .15f).coerceAtMost(1f))
@@ -452,7 +463,7 @@ private class Stage(context: Context, private val close: () -> Unit) : FrameLayo
             if (until < .4f && since > .15f && next != null) {
                 val slide = s == Step.LOCK || s == Step.UNLOCK
                 fingerX = if (slide) context.dp(36) + (width - 2 * context.dp(36)) * next.x0 else next.x0 * width
-                fingerY = if (next.y0 == 1f) songY else next.y0 * height
+                fingerY = fingerAt(next, next.y0)
             }
         }
         if (a <= 0) return

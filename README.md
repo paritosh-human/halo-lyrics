@@ -28,7 +28,7 @@ Android doesn't let apps handle the power button. With the "display over other a
 screen as the display goes off during a song, so it is what you see when the phone wakes. Swipe up from the song
 name at the bottom to close it.
 
-There, the top half controls the music:
+There, the top half controls the music, and a button shows what each tap or swipe did:
 
 - Tap to pause or play. Double tap to like the song, if the music app allows it.
 - Double tap the right or left side to go 10 seconds forward or back. Keep tapping to go further.
@@ -55,6 +55,9 @@ A new song starts with an empty screen while its lyrics are looked up. The ring 
 With "Show lyrics" turned off in settings, nothing is looked up and every song gets the ring.
 The ring moves to the beat it feels through the motion sensor when the phone's own speaker plays loud enough. With headphones, or at a low volume, it
 breathes slowly instead. The app has no microphone access, and nothing the sensor feels is stored or sent.
+
+"Invert" in settings turns the layout upside down: the album cover, clock and controls are at the bottom, within reach of the thumb, and the lyrics
+come down from the top. The halves for the music and the lyrics change places too.
 
 "Calm mode" in settings keeps this screen still: no glow, dust, moving colours or sliding.
 
