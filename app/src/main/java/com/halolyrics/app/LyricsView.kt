@@ -93,6 +93,12 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
     private val way get() = if (Prefs.invert) -1 else 1
     /** The place of the current line: its edge next to the art, otherwise its middle. */
     private val base get() = if (floor.isNaN()) height / 2f else floor - way * em * .52f // a quarter em of that is above the letters
+    /** The height of the text rows at the top of a wrapped line that are gone, so that what is left can close the gap. */
+    private fun emptied(r: Row, t: Double): Float {
+        if (!r.plan.active) return 0f
+        val left = r.x.indices.firstOrNull { t < r.plan.at[it] + (r.width[it] + r.plan.soft) / r.plan.speed } ?: return 0f
+        return r.y[left]
+    }
     private fun spot(r: Row) = if (floor.isNaN()) r.top + r.height / 2 else r.top
 
     private var browsing = false
@@ -177,10 +183,16 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         lastTime = t
 
         val active = lyrics.indexAt(t)
-        // Next to the art, a line that is still breaking up stays where it is. The others follow once it is gone.
+        // Next to the art, a line stays until its last letter is gone. Then the next one comes at once, even if it is sung later.
         val before = rows.getOrNull(active - 1)
-        val low = if (!floor.isNaN() && !still && before != null && before.plan.active && t < before.plan.end) active - 1 else active.coerceAtLeast(0)
-        val target = spot(rows[low])
+        val current = rows.getOrNull(active)
+        val low = when {
+            floor.isNaN() || still -> active
+            before != null && before.plan.active && t < before.plan.gone -> active - 1
+            current != null && current.plan.active && t >= current.plan.gone -> active + 1
+            else -> active
+        }.coerceIn(rows.indices)
+        val target = spot(rows[low]) + if (floor.isNaN() || still || way < 0) 0f else emptied(rows[low], t)
         var moving = going || unsure || presence < 1
         if (browsing) {
             if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); moving = true }
@@ -206,7 +218,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
             if (y + r.height < -r.fs || y > height + r.fs) return@forEachIndexed
             val middle = y + r.height / 2
             // A line that is being sung or breaking up gets to finish, wherever it is.
-            val sung = !browsing && leaving == 0f && r.plan.active && i <= active && t < r.plan.end && (floor.isNaN() || i >= low)
+            val sung = !browsing && leaving == 0f && r.plan.active && i <= active && t < r.plan.end && (floor.isNaN() || i >= low || t >= r.plan.gone)
             r.free += ((if (sung) 1f else 0f) - r.free) * (if (still) 1f else 1 - exp(-dt * 9))
             val above = if (floor.isNaN()) 1f else (1 - (if (way > 0) base - y else y + r.height - base) / (r.fs * 1.2f)).coerceIn(0f, 1f)
             val fade = (min(middle, height - middle) / (height * .22f)).coerceIn(0f, 1f) * (above + (1 - above) * r.free) * presence

@@ -181,6 +181,8 @@ class SweepPlan(words: List<Word>, widths: FloatArray, fontSize: Float) {
     val end: Double
     /** When the dissolve starts. The line is whole and its glow is over. */
     val begin get() = at[0]
+    /** When its last letter is gone. Only particles are left then, until [end]. */
+    val gone get() = end - LIFE - .1
 
     init {
         if (active) {

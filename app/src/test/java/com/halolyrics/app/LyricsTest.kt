@@ -63,6 +63,7 @@ class LyricsTest {
             assertTrue(p.at[j] >= line.words[j].end + SweepPlan.WAIT - 1e-9)
             x += widths[j]
         }
+        assertEquals(p.at.last() + (widths.last() + p.soft) / p.speed, p.gone, 1e-3)
         assertEquals(p.duration, x / p.speed, 1e-6)
         assertFalse(SweepPlan(listOf(Word(1.0, "a")), floatArrayOf(10f), 80f).active)
     }
