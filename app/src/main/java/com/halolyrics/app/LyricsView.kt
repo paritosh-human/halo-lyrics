@@ -1,0 +1,384 @@
+package com.halolyrics.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.util.TypedValue
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.View
+import android.widget.OverScroller
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.min
+import kotlin.math.max
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.random.Random
+
+/**
+ * Scrolling lyrics. A band of light travels through each word as it is sung, then the line breaks up into particles at
+ * a constant speed. Everything is a function of song time, so pausing freezes it and seeking back restores the words.
+ *
+ * Scrolling up runs the dissolve backwards for the lines that come into view, without touching the song. Tapping a line
+ * jumps to it. Left alone for a few seconds, the old lines fade and the view returns to the current one.
+ */
+@SuppressLint("ViewConstructor")
+class LyricsView(context: Context, private val scale: Float = 1f, private val interactive: Boolean = false) : View(context) {
+
+    private class Particle(
+        val x: Float, val y: Float, val jitter: Float, val life: Float, val vx: Float, val vy: Float,
+        val phase: Float, val wobble: Float, val size: Float, val soft: Boolean, val color: Int,
+    )
+
+    private class Row(val line: Line, val fs: Float, val x: FloatArray, val y: FloatArray, val width: FloatArray, val height: Float) {
+        var top = 0f
+        var zoom = 1f
+        /** How far scrolling has put a dissolved line back together, 0 to 1. */
+        var restored = 0f
+        val plan = SweepPlan(line.words, width, fs)
+        val dust = arrayOfNulls<List<Particle>>(line.words.size)
+    }
+
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create(Typeface.DEFAULT, 800, false) }
+    private val mask = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+    private val spark = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD) }
+    private val dots = arrayOfNulls<Bitmap>(2)
+    private val box = RectF()
+
+    private var rows = emptyList<Row>()
+    private var builtFor: List<Any?> = emptyList()
+    private var scroll = Float.NaN
+    private var lastFrame = 0L
+    private val onChange: () -> Unit = { invalidate() }
+
+    private var browsing = false
+    private var leaving = 0f // 1 to 0 while old lines fade after browsing
+    private val scroller = OverScroller(context)
+    private val goBack = Runnable { stopBrowsing() }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        Playback.listen(onChange)
+    }
+
+    override fun onDetachedFromWindow() {
+        Playback.unlisten(onChange)
+        removeCallbacks(goBack)
+        browsing = false
+        leaving = 0f
+        super.onDetachedFromWindow()
+    }
+
+    private fun build() {
+        val key = listOf(Playback.lyrics, width, Prefs.textSize, Prefs.centered, Prefs.themeIndex)
+        if (key == builtFor) return
+        if (key[0] !== builtFor.getOrNull(0)) {
+            scroll = Float.NaN
+            browsing = false
+            leaving = 0f
+            removeCallbacks(goBack)
+        }
+        builtFor = key
+        val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, Prefs.textSize * scale, resources.displayMetrics)
+        var top = 0f
+        rows = Playback.lyrics?.lines.orEmpty().map { l -> lay(l, size).also { it.top = top; top += it.height + size * .7f } }
+        dots.indices.forEach { dots[it] = dot(color(it)) }
+    }
+
+    private fun color(i: Int) = if (i == 0) Prefs.theme.accent else Prefs.theme.b
+
+    /** Wrap one line's words to the view's width, shrinking the line if a single word is too wide. */
+    private fun lay(line: Line, size: Float): Row {
+        val pad = width * .08f
+        val room = width - 2 * pad
+        text.textSize = size
+        val widest = line.words.maxOf { text.measureText(it.text.trimEnd()) }
+        val fs = if (widest > room) size * room / widest else size
+        text.textSize = fs
+        val n = line.words.size
+        val w = FloatArray(n) { text.measureText(line.words[it].text) }
+        val xs = FloatArray(n)
+        val ys = FloatArray(n)
+        var x = 0f
+        var y = 0f
+        var first = 0
+        fun align(until: Int) {
+            if (!Prefs.centered || until <= first) return
+            val used = xs[until - 1] + text.measureText(line.words[until - 1].text.trimEnd())
+            for (k in first until until) xs[k] += (room - used) / 2
+        }
+        for (j in 0 until n) {
+            if (j > first && x + text.measureText(line.words[j].text.trimEnd()) > room + 1) {
+                align(j); first = j; x = 0f; y += fs * ROW
+            }
+            xs[j] = x; ys[j] = y; x += w[j]
+        }
+        align(n)
+        for (j in 0 until n) xs[j] += pad
+        return Row(line, fs, xs, ys, w, y + fs * ROW)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (width == 0) return
+        build()
+        if (rows.isEmpty()) return
+        val t = Playback.position()
+        val nanos = System.nanoTime()
+        val dt = if (lastFrame == 0L) 0f else ((nanos - lastFrame) / 1e9f).coerceAtMost(.1f)
+        lastFrame = nanos
+
+        val active = Playback.lyrics!!.indexAt(t)
+        val focus = rows[active.coerceAtLeast(0)]
+        val target = focus.top + focus.height / 2
+        var moving = false
+        if (browsing) {
+            if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); moving = true }
+        } else {
+            scroll = if (scroll.isNaN()) target else scroll + (target - scroll) * (1 - exp(-dt * 7))
+            moving = abs(target - scroll) > .5f
+            leaving = max(0f, leaving - dt / .7f)
+            if (leaving > 0) moving = true
+        }
+        val pulled = ((target - scroll) / (height * .12f)).coerceIn(0f, 1f)
+
+        val shift = height / 2f - scroll
+        rows.forEachIndexed { i, r ->
+            val zoom = if (i == active) 1.06f else 1f
+            r.zoom += (zoom - r.zoom) * (1 - exp(-dt * 9))
+            if (abs(zoom - r.zoom) > .001f) moving = true
+            val y = r.top + shift
+            // Tied to the finger: a line comes together on its way down from the top edge, and apart on its way back.
+            if (browsing) r.restored = pulled * (((y + r.height / 2) / height - .06f) / .2f).coerceIn(0f, 1f)
+            else if (leaving == 0f) r.restored = 0f
+            if (y + r.height < -r.fs || y > height + r.fs) return@forEachIndexed
+            val middle = y + r.height / 2
+            val fade = (min(middle, height - middle) / (height * .22f)).coerceIn(0f, 1f)
+            if (fade <= 0f) return@forEachIndexed
+            canvas.save()
+            canvas.translate(0f, y)
+            canvas.scale(r.zoom, r.zoom, if (Prefs.centered) width / 2f else width * .08f, r.height / 2)
+            drawRow(canvas, r, t, i, active, fade)
+            canvas.restore()
+        }
+        if (Playback.playing || moving) postInvalidateOnAnimation() else lastFrame = 0L
+    }
+
+    private fun drawRow(c: Canvas, r: Row, t: Double, index: Int, active: Int, fade: Float) {
+        text.textSize = r.fs
+        val fm = text.fontMetrics
+        val baseline = (r.fs * ROW - (fm.descent - fm.ascent)) / 2 - fm.ascent
+        if (t < r.line.start || !r.plan.active) {
+            val a = if (index == active) 1f else if (index < active) .21f else .38f
+            text.shader = null
+            text.color = alpha(Color.WHITE, a * fade)
+            r.line.words.forEachIndexed { j, w -> c.drawText(w.text, r.x[j], r.y[j] + baseline, text) }
+            return
+        }
+        var time = t
+        var alpha = fade
+        if (r.restored > 0 && t > r.plan.begin) {
+            val back = r.plan.end - r.restored * (r.plan.end - r.plan.begin)
+            if (back < t) {
+                time = back
+                alpha *= (1 - .35f * r.restored) * if (browsing) 1f else leaving
+            }
+        }
+        if (time >= r.plan.end || alpha <= 0f) return // dissolved
+        for (j in r.line.words.indices) drawWord(c, r, j, t, time, baseline, alpha)
+    }
+
+    /** [t] drives the glow. [dissolveAt] drives the dissolve, and runs behind when scrolling has turned it back. */
+    private fun drawWord(c: Canvas, r: Row, j: Int, t: Double, dissolveAt: Double, baseline: Float, fade: Float) {
+        val word = r.line.words[j]
+        val plan = r.plan
+        val em = r.fs
+        val x = r.x[j]
+        val y = r.y[j] + baseline
+        val w = r.width[j]
+        val over = t - word.end
+        val age = dissolveAt - plan.at[j]
+        val front = (age * plan.speed).toFloat()
+        val done = w + plan.soft
+        // How far the light is through the word; past 1 it leaves on the far side.
+        val h = if (over < 0) ((t - word.start) / max(.05, word.end - word.start)).coerceIn(0.0, 1.0).toFloat()
+            else 1 + (over / SweepPlan.WAIT).coerceIn(0.0, 1.0).toFloat() * .6f
+
+        if (front < done) {
+            text.color = alpha(Color.WHITE, fade)
+            text.shader = when {
+                front >= 0 -> gradient(x + front - plan.soft, x + front, Color.TRANSPARENT, Color.WHITE)
+                h < 1 -> gradient(x + h * w - em * .3f, x + h * w, Color.WHITE, DIM)
+                else -> null
+            }
+            c.drawText(word.text, x, y, text)
+            text.shader = null
+        }
+        if (t >= word.start && over < SweepPlan.WAIT) drawGlow(c, word.text, x, y, w, r.y[j], h, em, fade)
+        if (front >= 0 && age < done / plan.speed + SweepPlan.LIFE + .1) drawDust(c, r, j, age, baseline, fade)
+    }
+
+    /** The glowing word, masked down to a band around the light. */
+    private fun drawGlow(c: Canvas, s: String, x: Float, y: Float, w: Float, top: Float, h: Float, em: Float, fade: Float) {
+        val at = x + h * w
+        val band = min(1.1f * em, w * .5f)
+        val from = at - band
+        val to = at + .5f * em
+        box.set(max(x - .8f * em, from), top - .8f * em, min(x + w + .8f * em, to), top + (ROW + .8f) * em)
+        if (box.width() <= 0) return
+        // Whole pixels, or the layer's half-covered edges escape the mask and show as thin lines.
+        box.set(floor(box.left), floor(box.top), ceil(box.right), ceil(box.bottom))
+        val layer = c.saveLayer(box, null)
+        text.color = alpha(Prefs.theme.accent, fade)
+        for ((radius, col) in arrayOf(1f to Prefs.theme.b, .6f to Prefs.theme.accent, .2f to Prefs.theme.accent)) {
+            text.setShadowLayer(radius * em, 0f, 0f, alpha(col, fade))
+            c.drawText(s, x, y, text)
+        }
+        text.clearShadowLayer()
+        val span = to - from
+        val solid = (band * .65f / span)
+        val edge = max(solid, (band - .1f * em) / span)
+        mask.shader = LinearGradient(from, 0f, to, 0f,
+            intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, 0x59000000, Color.TRANSPARENT),
+            floatArrayOf(0f, solid, edge, max(edge, (band + .15f * em) / span), 1f), Shader.TileMode.CLAMP)
+        c.drawPaint(mask)
+        c.restoreToCount(layer)
+    }
+
+    private fun drawDust(c: Canvas, r: Row, j: Int, age: Double, baseline: Float, fade: Float) {
+        val dust = r.dust[j] ?: makeDust(r.line.words[j].text, r.width[j], r.fs, baseline).also { r.dust[j] = it }
+        for (p in dust) {
+            val q = ((age - (p.x + r.plan.soft * .5f) / r.plan.speed - p.jitter) / (p.life * SweepPlan.LIFE)).toFloat()
+            if (q <= 0 || q >= 1) continue
+            val e = 1 - (1 - q) * (1 - q) // burst, then drift
+            val x = r.x[j] + p.x + p.vx * e + sin(p.phase + q * 5) * p.wobble * q * 3
+            val y = r.y[j] + p.y + p.vy * e + cos(p.phase + q * 4) * p.wobble * q * 2
+            val z = p.size * (1 - q * .6f)
+            spark.color = alpha(color(p.color), fade * min(1f, q * 12) * (1 - q).pow(1.3f))
+            if (p.soft) {
+                box.set(x - z * 3.5f, y - z * 3.5f, x + z * 3.5f, y + z * 3.5f)
+                c.drawBitmap(dots[p.color]!!, null, box, spark)
+            }
+            c.drawRect(x - z / 2, y - z / 2, x + z / 2, y + z / 2, spark)
+        }
+    }
+
+    /** Pick points inside the letter shapes, relative to the word's own box. */
+    private fun makeDust(s: String, width: Float, fs: Float, baseline: Float): List<Particle> {
+        val w = width.toInt()
+        val h = (fs * ROW).toInt()
+        if (w < 1 || h < 1) return emptyList()
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        text.shader = null
+        text.color = Color.WHITE
+        Canvas(bmp).drawText(s, 0f, baseline, text)
+        val px = IntArray(w * h)
+        bmp.getPixels(px, 0, w, 0, 0, w, h)
+        bmp.recycle()
+        val step = max(1.5f, fs / 15)
+        val rnd = Random.Default
+        val out = ArrayList<Particle>()
+        var y = 0f
+        while (y < h) {
+            var x = 0f
+            while (x < w) {
+                if (px[y.toInt() * w + x.toInt()] ushr 24 >= 110) {
+                    val dir = (rnd.nextFloat() - .5f) * 1.5f - .5f // mostly up and to the right
+                    out += Particle(
+                        x, y, (rnd.nextFloat() - .5f) * .1f, .55f + rnd.nextFloat() * .45f,
+                        cos(dir) * fs * (.4f + rnd.nextFloat() * 1.3f), sin(dir) * fs * (.4f + rnd.nextFloat() * 1.3f),
+                        rnd.nextFloat() * 2 * PI.toFloat(), fs * (.05f + rnd.nextFloat() * .16f),
+                        step * (.55f + rnd.nextFloat() * .6f), rnd.nextFloat() < .22f, if (rnd.nextFloat() < .3f) 1 else 0,
+                    )
+                }
+                x += step
+            }
+            y += step
+        }
+        return if (out.size > 1200) out.shuffled().take(1200) else out
+    }
+
+    private fun dot(color: Int): Bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888).also {
+        val p = Paint()
+        p.shader = RadialGradient(16f, 16f, 16f, intArrayOf(color, alpha(color, .53f), alpha(color, 0f)),
+            floatArrayOf(0f, .25f, 1f), Shader.TileMode.CLAMP)
+        Canvas(it).drawRect(0f, 0f, 32f, 32f, p)
+    }
+
+    private fun gradient(x0: Float, x1: Float, a: Int, b: Int) = LinearGradient(x0, 0f, x1, 0f, a, b, Shader.TileMode.CLAMP)
+
+    private fun alpha(color: Int, a: Float) = (color and 0xffffff) or ((a.coerceIn(0f, 1f) * 255).toInt() shl 24)
+
+    private fun stopBrowsing() {
+        removeCallbacks(goBack)
+        if (!browsing) return
+        scroller.forceFinished(true)
+        browsing = false
+        leaving = 1f
+        invalidate()
+    }
+
+    private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent): Boolean {
+            scroller.forceFinished(true)
+            return true
+        }
+
+        override fun onScroll(down: MotionEvent?, e: MotionEvent, dx: Float, dy: Float): Boolean {
+            browsing = true
+            scroll = (scroll + dy).coerceIn(middle(rows.first()), middle(rows.last()))
+            invalidate()
+            return true
+        }
+
+        override fun onFling(down: MotionEvent?, e: MotionEvent, vx: Float, vy: Float): Boolean {
+            if (!browsing) return false
+            scroller.fling(0, scroll.toInt(), 0, -vy.toInt(), 0, 0, middle(rows.first()).toInt(), middle(rows.last()).toInt())
+            invalidate()
+            return true
+        }
+
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            if (Playback.lyrics?.synced != true) return true
+            val y = e.y - height / 2f + scroll
+            val row = rows.find { y >= it.top && y <= it.top + it.height } ?: return true
+            if (Playback.position() >= row.plan.end && row.restored < .2f && row.plan.active) return true // nothing to see there
+            stopBrowsing()
+            Playback.seekTo(row.line.start + .01)
+            return true
+        }
+    })
+
+    private fun middle(r: Row) = r.top + r.height / 2
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!interactive || rows.isEmpty() || scroll.isNaN()) return false
+        gestures.onTouchEvent(e)
+        removeCallbacks(goBack)
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+            if (browsing) postDelayed(goBack, RETURN_AFTER)
+        }
+        return true
+    }
+
+    private companion object {
+        const val RETURN_AFTER = 5000L
+        const val ROW = 1.25f // line height, em
+        val DIM = 0x73ffffff
+    }
+}

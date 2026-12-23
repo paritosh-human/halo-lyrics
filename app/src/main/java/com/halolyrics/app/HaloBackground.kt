@@ -1,0 +1,99 @@
+package com.halolyrics.app
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RadialGradient
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
+import android.os.SystemClock
+import kotlin.math.max
+import kotlin.math.min
+
+/** The current theme's two soft lights over its dark base colour. */
+class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 255, private val showArt: Boolean = false) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val artPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var source: Bitmap? = null
+    private var ghost: Bitmap? = null
+    private var oldGhost: Bitmap? = null
+    private var changedAt = 0L
+
+    /** Album art in the space above the current line: washed out, faint, and melting into the background at its edges. */
+    private fun drawArt(c: Canvas) {
+        if (source !== Playback.art) {
+            source = Playback.art
+            oldGhost = ghost
+            ghost = source?.let(::ghostOf)
+            changedAt = SystemClock.uptimeMillis()
+        }
+        val shown = ((SystemClock.uptimeMillis() - changedAt) / 900f).coerceIn(0f, 1f)
+        val size = min(bounds.width() * 1.05f, bounds.height() * .55f)
+        val x = bounds.exactCenterX()
+        val y = bounds.top + bounds.height() * .3f
+        val box = RectF(x - size / 2, y - size / 2, x + size / 2, y + size / 2)
+        fun paint(b: Bitmap?, a: Float) {
+            if (b == null || a <= 0) return
+            artPaint.alpha = (a * ART * 255).toInt()
+            c.drawBitmap(b, null, box, artPaint)
+        }
+        paint(oldGhost, 1 - shown)
+        paint(ghost, shown)
+        if (shown < 1) invalidateSelf() else oldGhost = null
+    }
+
+    private fun ghostOf(art: Bitmap): Bitmap {
+        val n = 480
+        val out = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        val side = min(art.width, art.height)
+        val from = Rect((art.width - side) / 2, (art.height - side) / 2, (art.width + side) / 2, (art.height + side) / 2)
+        val soft = if (art.config == Bitmap.Config.HARDWARE) art.copy(Bitmap.Config.ARGB_8888, false) else art
+        c.drawBitmap(soft, from, Rect(0, 0, n, n), Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(.45f) })
+        })
+        c.drawPaint(Paint().apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+            shader = RadialGradient(n / 2f, n / 2f, n / 2f, intArrayOf(Color.BLACK, 0xb0000000.toInt(), Color.TRANSPARENT),
+                floatArrayOf(.25f, .6f, 1f), Shader.TileMode.CLAMP)
+        })
+        return out
+    }
+
+    override fun draw(canvas: Canvas) {
+        val b = bounds
+        if (b.isEmpty) return
+        val t = Prefs.theme
+        val r = max(b.width(), b.height()).toFloat()
+        fun fill(shader: Shader?) {
+            paint.shader = shader
+            canvas.drawRoundRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), corner, corner, paint)
+        }
+        fun light(x: Float, y: Float, color: Int) =
+            fill(RadialGradient(b.left + b.width() * x, b.top + b.height() * y, r * .6f, color, color and 0xffffff, Shader.TileMode.CLAMP))
+        paint.color = t.base
+        paint.alpha = alpha
+        fill(null)
+        light(.9f, .9f, t.b)
+        light(.2f, .1f, t.a)
+        if (showArt) drawArt(canvas)
+    }
+
+    override fun getOutline(outline: Outline) = outline.setRoundRect(bounds, corner)
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(filter: ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+
+    private companion object { const val ART = .38f }
+}

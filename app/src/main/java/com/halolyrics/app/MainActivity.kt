@@ -1,0 +1,270 @@
+package com.halolyrics.app
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+
+class MainActivity : Activity() {
+    private lateinit var title: TextView
+    private lateinit var artist: TextView
+    private lateinit var message: TextView
+    private lateinit var action: Button
+    private lateinit var demo: Button
+    private lateinit var center: View
+    private lateinit var play: ImageView
+    private lateinit var offset: TextView
+    private val background = HaloBackground(showArt = true)
+    private val onChange: () -> Unit = { render() }
+    /** A switch that is waiting for the "display over other apps" permission. */
+    private var pending: (() -> Unit)? = null
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = this@MainActivity.background
+            setOnApplyWindowInsetsListener { v, i ->
+                val b = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(b.left, b.top, b.right, b.bottom); i
+            }
+        }
+        title = label(17f, Color.WHITE).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD }
+        artist = label(13f, WHITE_70)
+        root.addView(row().apply {
+            setPadding(px(20), px(8), px(8), px(8))
+            addView(column().apply { addView(title); addView(artist) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.ic_search, "Find other lyrics") { searchDialog() })
+            addView(icon(R.drawable.ic_tune, "Settings") { settingsDialog() })
+        })
+
+        message = label(17f, Color.WHITE).apply { gravity = Gravity.CENTER; maxLines = 8 }
+        action = button("")
+        demo = button("Try the demo").apply { setOnClickListener { Playback.startDemo() } }
+        center = column().apply {
+            gravity = Gravity.CENTER
+            setPadding(px(32), 0, px(32), 0)
+            addView(message)
+            addView(action, wrap(16)); addView(demo, wrap(8))
+        }
+        root.addView(FrameLayout(this).apply {
+            addView(LyricsView(context, interactive = true))
+            addView(center, FrameLayout.LayoutParams(-1, -1))
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        play = icon(R.drawable.ic_play, "Play or pause") { Playback.togglePlay() }
+        offset = label(12f, WHITE_70).apply { gravity = Gravity.CENTER; minWidth = px(64) }
+        root.addView(row().apply {
+            gravity = Gravity.CENTER
+            setPadding(0, px(8), 0, px(12))
+            addView(nudge("−", "Lyrics later", -.25f)); addView(offset)
+            addView(icon(R.drawable.ic_prev, "Previous") { Playback.previous() })
+            addView(play)
+            addView(icon(R.drawable.ic_next, "Next") { Playback.next() })
+            addView(View(context), LinearLayout.LayoutParams(px(64), 1))
+            addView(nudge("+", "Lyrics earlier", .25f))
+        })
+        setContentView(root)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Playback.listen(onChange)
+        Overlay.screenShown()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (Settings.canDrawOverlays(this)) pending?.invoke()
+        pending = null
+        render()
+        offerLockScreen()
+    }
+
+    override fun onStop() {
+        Playback.unlisten(onChange)
+        Overlay.screenHidden()
+        super.onStop()
+    }
+
+    private fun render() {
+        background.invalidateSelf()
+        val s = Playback.song
+        title.text = s?.title ?: getString(R.string.app_name)
+        artist.text = listOfNotNull(
+            s?.artist?.ifBlank { null },
+            if (Playback.lyrics?.synced == false) "lyrics have no timing" else null,
+        ).joinToString(" · ")
+        play.setImageResource(if (Playback.playing) R.drawable.ic_pause else R.drawable.ic_play)
+        offset.text = "%+.2f s".format(Prefs.offset)
+        if (Playback.playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        fun say(text: String, button: String? = null, onClick: () -> Unit = {}) {
+            message.text = text
+            action.text = button
+            action.visibility = if (button == null) View.GONE else View.VISIBLE
+            action.setOnClickListener { onClick() }
+        }
+        center.visibility = if (Playback.lyrics == null) View.VISIBLE else View.GONE
+        demo.visibility = if (s == null) View.VISIBLE else View.GONE
+        when {
+            !MediaListener.allowed(this) -> say(
+                "To follow the song in your music app, Halo Lyrics needs notification access. " +
+                    "It only uses it to see what's playing, and sends the song's name to lrclib.net to find the lyrics.",
+                "Allow access") { openAccessSettings() }
+            else -> when (Playback.status) {
+                Playback.Status.IDLE -> say("Play a song in your music app and its lyrics appear here.")
+                Playback.Status.SEARCHING -> say("Finding lyrics…")
+                Playback.Status.INSTRUMENTAL -> say("♪ Instrumental ♪")
+                Playback.Status.NOT_FOUND -> say("No lyrics found for this song.", "Search by hand") { searchDialog() }
+                Playback.Status.OFFLINE -> say("Couldn't reach the lyrics service.", "Try again") { Playback.retry() }
+                Playback.Status.READY -> say("")
+            }
+        }
+    }
+
+    private fun openAccessSettings() {
+        val me = ComponentName(this, MediaListener::class.java).flattenToString()
+        runCatching {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, me))
+        }.onFailure { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+    }
+
+    /** Both the floating window and the lock-screen view need "display over other apps". */
+    private fun withOverlayPermission(turnOn: () -> Unit) {
+        if (Settings.canDrawOverlays(this)) return turnOn()
+        pending = turnOn
+        toast("Allow Halo Lyrics to display over other apps, then come back.")
+        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+    }
+
+    /** Asked once: the lyrics can be the first thing on screen after the power button. */
+    private fun offerLockScreen() {
+        if (Prefs.lockOffered || Prefs.lockScreen || !MediaListener.allowed(this)) return
+        Prefs.lockOffered = true
+        darkDialog().setTitle("Lyrics when the screen turns on?")
+            .setMessage("While music plays, pressing the power button can open straight to your lyrics. Swipe up to get to your phone.")
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Turn on") { _, _ -> withOverlayPermission { Prefs.lockScreen = true } }
+            .show()
+    }
+
+    private fun settingsDialog() {
+        var dialog: AlertDialog? = null
+        fun toggle(text: String, on: Boolean, change: (Boolean) -> Unit) = Switch(this).apply {
+            this.text = text; isChecked = on; textSize = 16f; minHeight = px(52)
+            setOnCheckedChangeListener { _, v -> change(v) }
+        }
+        fun permitted(change: (Boolean) -> Unit): (Boolean) -> Unit = { v ->
+            if (v && !Settings.canDrawOverlays(this)) { dialog?.dismiss(); withOverlayPermission { change(true) } } else change(v)
+        }
+        val swatches = row()
+        THEMES.forEachIndexed { i, t ->
+            swatches.addView(View(this).apply {
+                contentDescription = "${t.name} theme"
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(t.a, t.b)).apply {
+                    cornerRadius = dp(12)
+                    if (i == Prefs.themeIndex) setStroke(px(3), t.accent)
+                }
+                setOnClickListener { Prefs.themeIndex = i; dialog?.dismiss() }
+            }, LinearLayout.LayoutParams(px(44), px(44)).apply { marginEnd = px(8) })
+        }
+        val body = column().apply {
+            setPadding(px(24), px(8), px(24), px(8))
+            addView(toggle("Floating window", Prefs.floating, permitted { Prefs.floating = it }))
+            addView(toggle("Take over the screen on wake", Prefs.lockScreen, permitted { Prefs.lockScreen = it }))
+            addView(toggle("Centre the text", Prefs.centered) { Prefs.centered = it })
+            addView(label(14f, WHITE_70).apply { text = "Text size" })
+            addView(SeekBar(context).apply {
+                min = 18; max = 48; progress = Prefs.textSize
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(b: SeekBar, v: Int, user: Boolean) { if (user) Prefs.textSize = v }
+                    override fun onStartTrackingTouch(b: SeekBar) {}
+                    override fun onStopTrackingTouch(b: SeekBar) {}
+                })
+            }, LinearLayout.LayoutParams(-1, px(48)))
+            addView(HorizontalScrollView(context).apply { addView(swatches) })
+        }
+        dialog = darkDialog().setTitle("Settings").setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton("Done", null).show()
+    }
+
+    private fun searchDialog() {
+        val s = Playback.song ?: return toast("Play a song first.")
+        fun field(hint: String, value: String) = EditText(this).apply { this.hint = hint; setText(value); isSingleLine = true }
+        val t = field("Song", Matcher.title(s.title, s.artist))
+        val a = field("Artist", Matcher.artist(s.artist))
+        darkDialog().setTitle("Find lyrics")
+            .setView(column().apply { setPadding(px(24), px(8), px(24), 0); addView(t); addView(a) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Search") { _, _ ->
+                Playback.search(t.text.toString().trim(), a.text.toString().trim()) { found ->
+                    if (isFinishing || isDestroyed) return@search
+                    when {
+                        found == null -> toast("Couldn't reach the lyrics service.")
+                        found.isEmpty() -> toast("No matches.")
+                        Playback.song != s -> toast("The song changed. Search again.")
+                        else -> resultsDialog(s, found)
+                    }
+                }
+            }.show()
+    }
+
+    private fun resultsDialog(s: Song, found: List<Match>) {
+        val names = found.map {
+            val d = it.duration.toInt()
+            val kind = if (it.wordSync != null) "word timing" else if (it.synced != null) "line timing" else "no timing"
+            "${it.title} · ${it.artist}\n${it.album} · ${d / 60}:${"%02d".format(d % 60)} · $kind"
+        }
+        darkDialog().setTitle("Pick the right one")
+            .setItems(names.toTypedArray()) { _, i -> if (Playback.song == s) Playback.use(found[i]) }
+            .setNegativeButton("Cancel", null).show()
+    }
+
+    // Small view helpers
+
+    private fun px(v: Int) = dp(v).toInt()
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private fun darkDialog() = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+    private fun row() = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun wrap(top: Int) = LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(top) }
+    private fun button(s: String) = Button(this).apply { text = s; isAllCaps = false }
+    private fun label(size: Float, color: Int) = TextView(this).apply {
+        textSize = size; setTextColor(color); maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+    }
+    private fun icon(res: Int, name: String, click: () -> Unit) = ImageView(this).apply {
+        setImageResource(res); contentDescription = name
+        setPadding(px(12), px(12), px(12), px(12))
+        layoutParams = LinearLayout.LayoutParams(px(52), px(52))
+        setOnClickListener { click() }
+    }
+    private fun nudge(s: String, name: String, by: Float) = label(24f, Color.WHITE).apply {
+        text = s; contentDescription = name; gravity = Gravity.CENTER
+        layoutParams = LinearLayout.LayoutParams(px(48), px(48))
+        setOnClickListener { Prefs.offset = (Prefs.offset + by).coerceIn(-10f, 10f) }
+    }
+}
