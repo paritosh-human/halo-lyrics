@@ -35,10 +35,10 @@ const val FADE_OUT = .4f
 const val FADE_IN = .7f
 
 /**
- * Scrolling lyrics. A band of light travels through each word as it is sung, then the line breaks up into particles at
+ * Lyrics that come down from the top: the next lines wait above, and the lowest one is being sung. A band of light travels through each word as it is sung, then the line breaks up into particles at
  * a constant speed. Everything is a function of song time, so pausing freezes it and seeking back restores the words.
  *
- * Scrolling up runs the dissolve backwards for the lines that come into view, without touching the song. Tapping a line
+ * Scrolling back runs the dissolve backwards for the lines that come up into view, without touching the song. Tapping a line
  * jumps to it. Left alone for a few seconds, the old lines fade and the view returns to the current one.
  */
 @SuppressLint("ViewConstructor")
@@ -81,18 +81,17 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
     /** How far down the middle of the ring is, or NaN for its usual place. */
     var ringAt by ring::at
 
-    /** How far the lyrics reach above this view, in pixels. The current line stays in the middle of the larger space. */
-    var rise = 0f
+    /** Where the album art below begins, in pixels from the top. The lowest line covers it by half a line at most. */
+    var floor = Float.NaN
         set(v) { if (v != field) { field = v; invalidate() } }
     /** No glow, dust or gliding: the current line is white, and the next one takes its place at once. */
     var still = false
         set(v) { if (v != field) { field = v; ring.still = v; invalidate() } }
 
-    /** Lines fade out before they get above here, measured from the top of this view. */
-    var limit = Float.NEGATIVE_INFINITY
-        set(v) { if (v != field) { field = v; invalidate() } }
-    private val centre get() = (height - rise) / 2
-    private val space get() = height + rise
+    private var em = 0f
+    /** The place of the current line: its lower edge above a floor, otherwise its middle. */
+    private val base get() = if (floor.isNaN()) height / 2f else floor + em * ROW * .45f
+    private fun spot(r: Row) = if (floor.isNaN()) r.top + r.height / 2 else r.top
 
     private var browsing = false
     private var leaving = 0f // 1 to 0 while the view glides back after browsing and old lines fade
@@ -125,6 +124,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         }
         builtFor = key
         val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, Prefs.textSize * scale, resources.displayMetrics)
+        em = size
         var top = 0f
         rows = (content as? Lyrics)?.lines.orEmpty().map { l -> lay(l, size).also { it.top = top; top += it.height + size * .7f } }
         dots.indices.forEach { dots[it] = dot(color(it)) }
@@ -175,8 +175,10 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         lastTime = t
 
         val active = lyrics.indexAt(t)
-        val focus = rows[active.coerceAtLeast(0)]
-        val target = focus.top + focus.height / 2
+        // Above a floor, a line that is still breaking up stays the lowest. The others come down once it is gone.
+        val before = rows.getOrNull(active - 1)
+        val low = if (!floor.isNaN() && !still && before != null && before.plan.active && t < before.plan.end) active - 1 else active.coerceAtLeast(0)
+        val target = spot(rows[low])
         var moving = going || unsure || presence < 1
         if (browsing) {
             if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); moving = true }
@@ -188,25 +190,23 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
             } else scroll = if (scroll.isNaN() || still) target else scroll + (target - scroll) * (1 - exp(-dt * 7))
             moving = leaving > 0 || abs(target - scroll) > .5f
         }
-        val pulled = ((target - scroll) / (space * .12f)).coerceIn(0f, 1f)
+        val pulled = ((target - scroll) / (height * .12f)).coerceIn(0f, 1f)
 
-        val shift = centre - scroll
-        val ceiling = max(-rise, -top.toFloat()) // not beyond the top of the screen
         rows.forEachIndexed { i, r ->
             val zoom = if (i == active) 1.06f else 1f
             r.zoom = if (still) 1f else r.zoom + (zoom - r.zoom) * (1 - exp(-dt * 9))
             if (!still && abs(zoom - r.zoom) > .001f) moving = true
-            val y = r.top + shift
-            // Tied to the finger: a line comes together on its way down from the top edge, and apart on its way back.
-            if (browsing) r.restored = pulled * (((y + r.height / 2 - ceiling) / space - .06f) / .2f).coerceIn(0f, 1f)
+            val y = base + scroll - r.top - r.height // later lines are higher up
+            // Tied to the finger: a line comes together on its way up from the bottom edge, and apart on its way back.
+            if (browsing) r.restored = pulled * (((if (floor.isNaN()) height * .94f else base) - y - r.height / 2) / (height * .2f)).coerceIn(0f, 1f)
             else if (leaving == 0f) r.restored = 0f
-            if (y + r.height < ceiling - r.fs || y > height + r.fs) return@forEachIndexed
+            if (y + r.height < -r.fs || y > height + r.fs) return@forEachIndexed
             val middle = y + r.height / 2
             // A line that is being sung or breaking up gets to finish, wherever it is.
-            val sung = !browsing && leaving == 0f && r.plan.active && i <= active && t < r.plan.end
+            val sung = !browsing && leaving == 0f && r.plan.active && i <= active && t < r.plan.end && (floor.isNaN() || i >= low)
             r.free += ((if (sung) 1f else 0f) - r.free) * (if (still) 1f else 1 - exp(-dt * 9))
-            val below = ((y + r.fs * ROW / 2 - limit) / (space * .1f)).coerceIn(0f, 1f)
-            val fade = (min(middle - ceiling, height - middle) / (space * .22f)).coerceIn(0f, 1f) * (below + (1 - below) * r.free) * presence
+            val above = if (floor.isNaN()) 1f else (1 - (y + r.height - base) / (r.fs * 1.2f)).coerceIn(0f, 1f)
+            val fade = (min(middle, height - middle) / (height * .22f)).coerceIn(0f, 1f) * (above + (1 - above) * r.free) * presence
             if (fade <= 0f) return@forEachIndexed
             canvas.save()
             canvas.translate(0f, y)
@@ -375,7 +375,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
             var x = 0f
             while (x < w) {
                 if (px[y.toInt() * w + x.toInt()] ushr 24 >= 110) {
-                    val dir = (rnd.nextFloat() - .5f) * 1.5f - .5f // mostly up and to the right
+                    val dir = (rnd.nextFloat() - .5f) * 1.5f + .5f // mostly down and to the right
                     out += Particle(
                         x, y, (rnd.nextFloat() - .5f) * .1f, .55f + rnd.nextFloat() * .45f,
                         cos(dir) * fs * (.4f + rnd.nextFloat() * 1.3f), sin(dir) * fs * (.4f + rnd.nextFloat() * 1.3f),
@@ -441,7 +441,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         removeCallbacks(goBack)
         scroller.forceFinished(true)
         browsing = true
-        scroll = (scroll + dy).coerceIn(middle(rows.first()), middle(rows.last()))
+        scroll = (scroll - dy).coerceIn(spot(rows.first()), spot(rows.last()))
         invalidate()
     }
 
@@ -454,7 +454,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
     /** Takes the song to the line at [y], if there is one. */
     fun tap(y: Float): Boolean {
         if (Playback.lyrics?.synced != true || scroll.isNaN() || content !== Playback.lyrics) return false
-        val at = y - centre + scroll
+        val at = base - y + scroll
         val row = rows.find { at >= it.top && at <= it.top + it.height } ?: return false
         if (Playback.position() >= row.plan.end && row.restored < .2f && row.plan.active) return false // nothing to see there
         stopBrowsing(.7f)
@@ -464,7 +464,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
 
     fun fling(vy: Float) {
         if (!browsing || still) return
-        scroller.fling(0, scroll.toInt(), 0, -vy.toInt(), 0, 0, middle(rows.first()).toInt(), middle(rows.last()).toInt())
+        scroller.fling(0, scroll.toInt(), 0, vy.toInt(), 0, 0, spot(rows.first()).toInt(), spot(rows.last()).toInt())
         invalidate()
     }
 
@@ -473,8 +473,6 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         removeCallbacks(goBack)
         if (browsing) postDelayed(goBack, RETURN_AFTER)
     }
-
-    private fun middle(r: Row) = r.top + r.height / 2
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {

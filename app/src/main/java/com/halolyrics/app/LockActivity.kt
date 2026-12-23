@@ -43,10 +43,10 @@ import kotlin.math.roundToInt
  * Lyrics that take over the screen when the phone wakes during a song. It stays through a fingerprint or face unlock,
  * which often happens in the same press. Swipe up from the song name at the bottom, or go back, to leave.
  *
- * The top half controls the music: tap to pause or play, double tap to like, or at the sides to skip 10 seconds. Swipe
- * sideways to change the song, up or down for the volume. The bottom half is for the lyrics: swipe to scroll, tap a line to go to it.
+ * The bottom half controls the music: tap to pause or play, double tap to like, or at the sides to skip 10 seconds. Swipe
+ * sideways to change the song, up or down for the volume. The top half is for the lyrics: swipe to scroll, tap a line to go to it.
  *
- * Left alone, the clock fades and the lyrics move up into its place. Then a single tap anywhere only brings it back, while
+ * Left alone, the clock fades and the lyrics move down into its place. Then a single tap anywhere only brings it back, while
  * swipes and double taps work without it. The lock at the bottom keeps taps
  * from pausing the music or jumping to a line until it is slid back. Swipes and double taps still work then.
  */
@@ -77,7 +77,7 @@ class LockActivity : Activity() {
             1 -> if (controlsLocked) { stillLocked(); glimpse() } else if (asleep) wake() else if (Playback.playing) {
                 pausedHere = SystemClock.elapsedRealtime()
                 Playback.pause()
-                used(Tip.PLAY, "Paused. Tap the top half to play")
+                used(Tip.PLAY, "Paused. Tap the bottom half to play")
             } else { Playback.play(); used(Tip.PLAY) }
             2 -> if (side == 0) when (Playback.like()) {
                 Playback.Like.DONE -> { flash("", heart = true); used(Tip.LIKE) }
@@ -90,7 +90,7 @@ class LockActivity : Activity() {
     /** Where the first tap was: -1 for the left third, 0 for the middle, 1 for the right third. */
     private var side = 0
     private var sideways = false
-    /** A swipe from the very top is for the hidden status bar, not the volume. */
+    /** A swipe from the very top is for the hidden status bar, not the lyrics. */
     private var fromEdge = false
     private lateinit var flash: TextView
     /** When a tap here paused the music, so the screen can stay for the tap that resumes it. */
@@ -122,15 +122,8 @@ class LockActivity : Activity() {
         lyrics = LyricsView(this)
         volumeBar = VolumeBar(this)
         root = LinearLayout(this).apply {
-            clipChildren = false // the lyrics move up past their own edge
-            clipToPadding = false
             orientation = LinearLayout.VERTICAL
             background = this@LockActivity.background
-            addView(clock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20).toInt() })
-            addView(tip, LinearLayout.LayoutParams(-2, -2).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(4).toInt(); leftMargin = dp(16).toInt(); rightMargin = leftMargin
-            })
-            addView(volumeBar, LinearLayout.LayoutParams(-1, dp(20).toInt()))
             addView(lyrics, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(song, LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(44).toInt(); rightMargin = leftMargin })
             setOnApplyWindowInsetsListener { v, i ->
@@ -159,12 +152,17 @@ class LockActivity : Activity() {
         }
         setContentView(FrameLayout(this).apply {
             addView(root, FrameLayout.LayoutParams(-1, -1))
+            addView(clock, FrameLayout.LayoutParams(-1, -2))
+            addView(volumeBar, FrameLayout.LayoutParams(-1, dp(20).toInt()))
+            addView(tip, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                leftMargin = dp(16).toInt(); rightMargin = leftMargin
+            })
             addView(flash, FrameLayout.LayoutParams(-1, -2))
             addView(slide, FrameLayout.LayoutParams(-1, dp(56).toInt()))
             // Keep Android's back gesture off the edges here, so that sideways swipes and the lock can start there. It allows 200 dp.
             addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-                val y = v.height / 4
-                flash.translationY = v.height * .28f
+                val y = (v.height * .7f).toInt()
+                flash.translationY = v.height * .6f
                 slide.translationY = (song.top + song.bottom - slide.height) / 2f
                 val bottom = slide.translationY.toInt()
                 v.systemGestureExclusionRects = listOf(
@@ -262,9 +260,9 @@ class LockActivity : Activity() {
                 downX = e.x; downY = e.y; lastY = e.y; moved = false
                 fromEdge = e.y < root.paddingTop
                 zone = when {
-                    e.y < root.height / 2f -> Zone.MUSIC
+                    e.y < root.height / 2f -> Zone.LYRICS
                     e.y > song.top - dp(40) -> Zone.CLOSE
-                    else -> Zone.LYRICS
+                    else -> Zone.MUSIC
                 }
                 if (zone != Zone.MUSIC) lyrics.hold()
                 startVolume = Playback.volume(audio)
@@ -278,13 +276,13 @@ class LockActivity : Activity() {
                     sideways = abs(e.x - downX) > abs(e.y - downY)
                     if (!asleep) wake()
                 }
-                if (moved && zone == Zone.LYRICS) lyrics.drag(lastY - e.y)
-                if (moved && zone == Zone.MUSIC && !sideways && !fromEdge) changeVolume(root, downY - e.y)
+                if (moved && zone == Zone.LYRICS && !fromEdge) lyrics.drag(lastY - e.y)
+                if (moved && zone == Zone.MUSIC && !sideways) changeVolume(root, downY - e.y)
                 lastY = e.y
             }
             MotionEvent.ACTION_UP -> {
                 // Without the clock, swipes and double taps work as ever and leave it away. Only a single tap brings it back,
-                // and does nothing else. In the top half that waits until it can't become a double tap.
+                // and does nothing else. In the bottom half that waits until it can't become a double tap.
                 val away = asleep
                 if (!away) wake()
                 val short = e.eventTime - e.downTime < 400
@@ -301,9 +299,9 @@ class LockActivity : Activity() {
                     if (e.x < downX) { Playback.next(); flash("Next") } else { Playback.previous(); flash("Previous") }
                     used(Tip.SONG)
                 }
-                if (moved && zone == Zone.MUSIC && !sideways && !fromEdge) used(Tip.VOLUME)
+                if (moved && zone == Zone.MUSIC && !sideways) used(Tip.VOLUME)
                 if (moved && zone == Zone.CLOSE && downY - e.y > dp(60)) finish()
-                if (moved && zone == Zone.LYRICS) {
+                if (moved && zone == Zone.LYRICS && !fromEdge) {
                     speed?.computeCurrentVelocity(1000)
                     lyrics.fling(speed?.yVelocity ?: 0f)
                     used(Tip.SCROLL)
@@ -355,7 +353,7 @@ class LockActivity : Activity() {
         liftTo(1f, 2500)
     }
 
-    /** 0 with the clock and controls showing, 1 with them gone and the lyrics moved up. */
+    /** 0 with the clock and controls showing, 1 with them gone and the lyrics moved down. */
     private var lift = if (controlsLocked) 1f else 0f
     private var goal = lift // where it is going
     private var lifting: ValueAnimator? = null
@@ -377,7 +375,7 @@ class LockActivity : Activity() {
 
     private val endPeek = Runnable { peek = 0f; place() }
 
-    /** The clock comes in, stays a moment and goes, while the lyrics stay up. */
+    /** The clock comes in, stays a moment and goes, while the lyrics stay down. */
     private fun glimpse() {
         if (lift < 1) return // it is still on its way out
         hideTip.run() // it is in the same place
@@ -402,18 +400,17 @@ class LockActivity : Activity() {
     }
 
     private fun place() {
-        // Up there the current line is 40% of the way down, which leaves 60% of the screen for what follows.
-        lyrics.rise = lift * max(0f, lyrics.height - 2 * (root.height * .4f - lyrics.top))
-        lyrics.limit = root.height * .5f * (1 - lift) - lyrics.top // the top half is for the clock while it shows
-        val gone = 1 - peek
-        clock.translationY = -lift * root.height * .16f * gone * gone * gone
-        clock.alpha = max(1 - lift * 1.25f, peek).coerceIn(0f, 1f)
-        tip.translationY = -lift * (tip.top - root.paddingTop - dp(4))
-        volumeBar.translationY = tip.translationY
-        slide.shown = 1 - lift
         background.lift = lift
-        // Halfway between the album art and the song name, with or without the clock.
-        lyrics.ringAt = (background.artBottom(root.width, root.height) + root.top + song.top) / 2 - root.top - lyrics.top
+        lyrics.floor = background.artEdge(root.width, root.height) - lyrics.top // the picture goes down a little without the clock
+        val gone = 1 - peek
+        val clockTop = song.top - dp(20) - if (clock.visibility == View.GONE) 0 else clock.height
+        clock.translationY = clockTop + lift * root.height * .08f * gone * gone * gone
+        clock.alpha = max(1 - lift * 1.25f, peek).coerceIn(0f, 1f)
+        tip.translationY = clockTop + lift * (song.top - clockTop) - dp(4) - tip.height
+        volumeBar.translationY = tip.translationY - volumeBar.height
+        slide.shown = 1 - lift
+        // Halfway between the top and the album art, with or without the clock.
+        lyrics.ringAt = (root.paddingTop + background.artTop(root.width, root.height)) / 2 - lyrics.top
     }
 
     private val hideLock = Runnable { slide.resting = true }

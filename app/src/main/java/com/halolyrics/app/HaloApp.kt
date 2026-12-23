@@ -56,12 +56,12 @@ val THEMES = listOf(
 
 /** What the wake screen can do, one tip for each song. */
 enum class Tip(val text: String) {
-    PLAY("Tap the top half to pause or play"),
+    PLAY("Tap the bottom half to pause or play"),
     CLOCK("When the clock has faded, tap once to bring it back"),
-    SONG("Swipe sideways in the top half to change the song"),
-    LIKE("Double tap the top half to like the song"),
-    SKIP("Double tap the top left or right to jump 10 seconds"),
-    VOLUME("Swipe up or down in the top half for the volume"),
+    SONG("Swipe sideways in the bottom half to change the song"),
+    LIKE("Double tap the bottom half to like the song"),
+    SKIP("Double tap the bottom left or right to jump 10 seconds"),
+    VOLUME("Swipe up or down in the bottom half for the volume"),
     JUMP("Tap a lyric to jump to it"),
     SCROLL("Swipe the lyrics to look around"),
     LOCK("Slide the lock to the right so taps can't pause or jump"),

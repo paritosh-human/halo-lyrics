@@ -84,7 +84,9 @@ class MainActivity : Activity() {
             addView(action, wrap(12)); addView(demo, wrap(8))
         }
         root.addView(FrameLayout(this).apply {
-            addView(LyricsView(context, interactive = true))
+            val lyrics = LyricsView(context, interactive = true)
+            addView(lyrics)
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> lyrics.floor = this@MainActivity.background.artEdge(root.width, root.height) - v.top }
             addView(center, FrameLayout.LayoutParams(-1, -1))
         }, LinearLayout.LayoutParams(-1, 0, 1f))
 

@@ -3,7 +3,7 @@
 Shows synced lyrics for whatever your music app is playing: in the app, in a floating window, and over the lock screen.
 Each word glows as it is sung, then dissolves into particles at a constant speed.
 
-Scroll up to bring past lines back and tap one to jump to it. After 5 seconds alone, the view glides back to the current line.
+Swipe up to bring past lines back and tap one to jump to it. After 5 seconds alone, the view glides back to the current line.
 The album art sits faintly behind the lyrics.
 
 ## Build
@@ -28,16 +28,17 @@ Android doesn't let apps handle the power button. With the "display over other a
 screen as the display goes off during a song, so it is what you see when the phone wakes. Swipe up from the song
 name at the bottom to close it.
 
-There, the top half controls the music:
+There, the album cover, the clock and the controls are at the bottom, within reach of the thumb. Lyrics come down from the top, and the
+lowest line is the one being sung. The bottom half controls the music:
 
 - Tap to pause or play. Double tap to like the song, if the music app allows it.
 - Double tap the right or left side to go 10 seconds forward or back. Keep tapping to go further.
 - Swipe left for the next song, right for the previous one, and up or down for the volume.
 
-In the bottom half, swipe to scroll the lyrics and tap a line to go to it. 
+In the top half, swipe to scroll the lyrics and tap a line to go to it. 
 
 The screen stays on while music plays, until you press the power button. Two seconds after the
-screen turns on, or 15 seconds after the last touch, the clock fades and the lyrics move up (the ring stays where it is). Then a single tap anywhere only brings it back. Swipes and double taps work without it.
+screen turns on, or 15 seconds after the last touch, the clock fades and the lyrics move down (the ring stays where it is). Then a single tap anywhere only brings it back. Swipes and double taps work without it.
 
 Slide the lock at the bottom left along the dots to the right to lock taps, so that
 a stray one can't pause the music or jump to another line. Swipes and double taps still work, and the clock stays

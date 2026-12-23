@@ -34,16 +34,18 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
     /** Without the changes of the dynamic background, or fading between covers. */
     var still = false
         set(v) { if (v != field) { field = v; invalidateSelf() } }
-    /** From 0 to 1, how far the album art has moved up to follow the lyrics. */
+    /** From 0 to 1, how far the album art has moved down to make room for the lyrics. */
     var lift = 0f
         set(v) { if (v != field) { field = v; invalidateSelf() } }
 
     private fun artSize(w: Int, h: Int) = min(w * .98f, h * .55f)
-    private fun artMiddle(h: Int, lift: Float) = h * (.3f - .06f * lift)
-    /** Where the album art starts to fade at the bottom, once it has moved up, on a background of this size. */
-    fun artBottom(w: Int, h: Int) = artMiddle(h, 1f) + artSize(w, h) * (.5f - EDGE)
+    private fun artMiddle(h: Int, lift: Float) = h * (.69f + .04f * lift)
+    /** Where the album art starts to fade at the top, once it has moved down, on a background of this size. */
+    fun artTop(w: Int, h: Int) = artMiddle(h, 1f) - artSize(w, h) * (.5f - EDGE)
+    /** Where the album art begins to show right now, on a background of this size. */
+    fun artEdge(w: Int, h: Int) = artMiddle(h, lift) - artSize(w, h) * (.5f - EDGE / 4)
 
-    /** Album art in the space above the current line: washed out, faint, and melting into the background at its edges. */
+    /** Album art in the space below the current line: washed out, faint, and melting into the background at its edges. */
     private fun drawArt(c: Canvas) {
         val art = Playback.art
         if (covers.isEmpty() || covers.last().art !== art) covers += Cover(art, art?.let(::ghostOf), Playback.song)
