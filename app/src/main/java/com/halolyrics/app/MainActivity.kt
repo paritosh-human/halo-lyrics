@@ -1,5 +1,6 @@
 package com.halolyrics.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
@@ -24,7 +25,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.Switch
+import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
 
@@ -34,7 +38,8 @@ class MainActivity : Activity() {
     private lateinit var message: TextView
     private lateinit var action: Button
     private lateinit var demo: Button
-    private lateinit var center: View
+    private lateinit var sound: Button
+    private lateinit var center: LinearLayout
     private lateinit var play: ImageView
     private lateinit var offset: TextView
     private val background = HaloBackground(showArt = true)
@@ -64,11 +69,12 @@ class MainActivity : Activity() {
         message = label(17f, Color.WHITE).apply { gravity = Gravity.CENTER; maxLines = 8 }
         action = button("")
         demo = button("Try the demo").apply { setOnClickListener { Playback.startDemo() } }
+        sound = button("Move with the music").apply { setOnClickListener { askSound() } }
         center = column().apply {
             gravity = Gravity.CENTER
-            setPadding(px(32), 0, px(32), 0)
+            setPadding(px(32), 0, px(32), px(12))
             addView(message)
-            addView(action, wrap(16)); addView(demo, wrap(8))
+            addView(LinearLayout(context).apply { addView(action); addView(sound) }, wrap(12)); addView(demo, wrap(8))
         }
         root.addView(FrameLayout(this).apply {
             addView(LyricsView(context, interactive = true))
@@ -133,6 +139,11 @@ class MainActivity : Activity() {
         }
         center.visibility = if (Playback.lyrics == null) View.VISIBLE else View.GONE
         demo.visibility = if (s == null) View.VISIBLE else View.GONE
+        // Songs without lyrics get the ring, so the words move below it.
+        center.gravity = if (s == null) Gravity.CENTER else Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        message.textSize = if (s == null) 17f else 14f
+        val quiet = Playback.status == Playback.Status.NOT_FOUND || Playback.status == Playback.Status.INSTRUMENTAL
+        sound.visibility = if (quiet && !Spectrum.allowed(this)) View.VISIBLE else View.GONE
         when {
             !MediaListener.allowed(this) -> say(
                 "To follow the song in your music app, Halo Lyrics needs notification access. " +
@@ -155,6 +166,21 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
                 .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, me))
         }.onFailure { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+    }
+
+    private fun askSound() {
+        darkDialog().setTitle("Let the ring follow the music?")
+            .setMessage("Android calls this microphone access. Halo Lyrics only measures the sound your phone is playing, to draw the ring. It doesn't record or save anything.")
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Continue") { _, _ -> requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
+            .show()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, names, results)
+        if (results.isNotEmpty() && !Spectrum.allowed(this) && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO))
+            toast("To turn this on later, allow the microphone for Halo Lyrics in App info.")
+        render()
     }
 
     /** Both the floating window and the lock-screen view need "display over other apps". */
@@ -213,10 +239,34 @@ class MainActivity : Activity() {
                 }, GridLayout.LayoutParams().apply { width = px(38); height = px(38); setMargins(0, px(6), px(8), px(2)) })
             }
         }
+        val faces = mutableListOf<View>()
+        fun paintFaces() = faces.forEachIndexed { i, v ->
+            v.background = GradientDrawable().apply {
+                cornerRadius = dp(12); setColor(0x18ffffff)
+                if (i == Prefs.clockIndex) setStroke(px(2), Color.WHITE)
+            }
+        }
+        val clocks = GridLayout(this).apply {
+            columnCount = 4
+            CLOCKS.forEachIndexed { i, clock ->
+                val face = if (clock.hidden) label(13f, WHITE_70).apply { text = clock.name }
+                    else TextClock(context).apply { clock.applyTo(this, .28f); setTextColor(Color.WHITE) }
+                addView(face.apply {
+                    gravity = Gravity.CENTER
+                    contentDescription = "Clock: ${clock.name}"
+                    setOnClickListener { Prefs.clockIndex = i; paintFaces() }
+                    faces += this
+                }, GridLayout.LayoutParams(GridLayout.spec(GridLayout.UNDEFINED, GridLayout.TOP), GridLayout.spec(GridLayout.UNDEFINED)).apply {
+                    width = px(58); height = px(58); setMargins(0, px(6), px(8), px(2))
+                })
+            }
+        }
         val body = column().apply {
             setPadding(px(24), px(8), px(24), px(8))
             addView(toggle("Floating window", Prefs.floating, permitted { Prefs.floating = it }))
             addView(toggle("Take over the screen on wake", Prefs.lockScreen, permitted { Prefs.lockScreen = it }))
+            addView(label(14f, WHITE_70).apply { text = "Clock on the wake screen" })
+            addView(clocks)
             addView(toggle("Centre the text", Prefs.centered) { Prefs.centered = it })
             addView(label(14f, WHITE_70).apply { text = "Text size" })
             addView(SeekBar(context).apply {
@@ -227,6 +277,18 @@ class MainActivity : Activity() {
                     override fun onStopTrackingTouch(b: SeekBar) {}
                 })
             }, LinearLayout.LayoutParams(-1, px(48)))
+            addView(label(14f, WHITE_70).apply { text = "Songs without lyrics" })
+            addView(RadioGroup(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                listOf("Arcs" to false, "Lines" to true).forEach { (name, lines) ->
+                    addView(RadioButton(context).apply {
+                        id = View.generateViewId()
+                        text = name; textSize = 16f; minHeight = px(48); setPadding(px(4), 0, px(24), 0)
+                        isChecked = Prefs.ringLines == lines
+                        setOnClickListener { Prefs.ringLines = lines }
+                    })
+                }
+            })
             addView(label(14f, WHITE_70).apply { text = "Background: gradients" })
             addView(palette(solid = false))
             addView(label(14f, WHITE_70).apply { text = "Background: solid colours"; setPadding(0, px(12), 0, 0) })
@@ -238,6 +300,7 @@ class MainActivity : Activity() {
         dialog = darkDialog().setTitle("Settings").setView(ScrollView(this).apply { addView(body) })
             .setPositiveButton("Done", null).show()
         paint()
+        paintFaces()
         dialog.window?.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND) // so the new background shows
     }
 

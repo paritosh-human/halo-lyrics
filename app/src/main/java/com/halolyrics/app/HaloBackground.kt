@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.ColorFilter
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.PixelFormat
@@ -38,7 +39,7 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
             changedAt = SystemClock.uptimeMillis()
         }
         val shown = ((SystemClock.uptimeMillis() - changedAt) / 900f).coerceIn(0f, 1f)
-        val size = min(bounds.width() * 1.05f, bounds.height() * .55f)
+        val size = min(bounds.width() * .98f, bounds.height() * .55f)
         val x = bounds.exactCenterX()
         val y = bounds.top + bounds.height() * .3f
         val box = RectF(x - size / 2, y - size / 2, x + size / 2, y + size / 2)
@@ -62,10 +63,13 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
         c.drawBitmap(soft, from, Rect(0, 0, n, n), Paint(Paint.FILTER_BITMAP_FLAG).apply {
             colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(.45f) })
         })
-        c.drawPaint(Paint().apply {
+        // Fade the four sides, one direction at a time, which keeps the picture square.
+        val clear = intArrayOf(Color.TRANSPARENT, 0x28000000, 0x80000000.toInt(), 0xd8000000.toInt(), Color.BLACK,
+            Color.BLACK, 0xd8000000.toInt(), 0x80000000.toInt(), 0x28000000, Color.TRANSPARENT)
+        val at = FloatArray(10) { if (it < 5) it / 4f * EDGE else 1 - (9 - it) / 4f * EDGE }
+        for ((x, y) in listOf(n.toFloat() to 0f, 0f to n.toFloat())) c.drawPaint(Paint().apply {
             xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-            shader = RadialGradient(n / 2f, n / 2f, n / 2f, intArrayOf(Color.BLACK, 0xb0000000.toInt(), Color.TRANSPARENT),
-                floatArrayOf(.25f, .6f, 1f), Shader.TileMode.CLAMP)
+            shader = LinearGradient(0f, 0f, x, y, clear, at, Shader.TileMode.CLAMP)
         })
         return out
     }
@@ -97,5 +101,8 @@ class HaloBackground(private val corner: Float = 0f, private val alpha: Int = 25
     @Deprecated("Deprecated in Java")
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 
-    private companion object { const val ART = .38f }
+    private companion object {
+        const val ART = .38f
+        const val EDGE = .2f // how much of the picture each side takes to fade
+    }
 }

@@ -66,10 +66,14 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
     private var lastFrame = 0L
     private val onChange: () -> Unit = { invalidate() }
 
+    private val ring = Ring(context, low = scale == 1f)
+
     private var browsing = false
-    private var leaving = 0f // 1 to 0 while old lines fade after browsing
+    private var leaving = 0f // 1 to 0 while the view glides back after browsing and old lines fade
+    private var glide = 1f // seconds that takes
+    private var glideFrom = 0f
     private val scroller = OverScroller(context)
-    private val goBack = Runnable { stopBrowsing() }
+    private val goBack = Runnable { stopBrowsing(1.4f) }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -136,7 +140,8 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
     override fun onDraw(canvas: Canvas) {
         if (width == 0) return
         build()
-        if (rows.isEmpty()) return
+        if (rows.isEmpty()) return drawRing(canvas)
+        ring.reset()
         val t = Playback.position()
         val nanos = System.nanoTime()
         val dt = if (lastFrame == 0L) 0f else ((nanos - lastFrame) / 1e9f).coerceAtMost(.1f)
@@ -149,10 +154,12 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         if (browsing) {
             if (scroller.computeScrollOffset()) { scroll = scroller.currY.toFloat(); moving = true }
         } else {
-            scroll = if (scroll.isNaN()) target else scroll + (target - scroll) * (1 - exp(-dt * 7))
-            moving = abs(target - scroll) > .5f
-            leaving = max(0f, leaving - dt / .7f)
-            if (leaving > 0) moving = true
+            if (leaving > 0) { // glide back from where the finger left it, starting and ending gently
+                leaving = max(0f, leaving - dt / glide)
+                val q = 1 - leaving
+                scroll = glideFrom + (target - glideFrom) * q * q * q * (q * (6 * q - 15) + 10)
+            } else scroll = if (scroll.isNaN()) target else scroll + (target - scroll) * (1 - exp(-dt * 7))
+            moving = leaving > 0 || abs(target - scroll) > .5f
         }
         val pulled = ((target - scroll) / (height * .12f)).coerceIn(0f, 1f)
 
@@ -176,6 +183,14 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
             canvas.restore()
         }
         if (Playback.playing || moving) postInvalidateOnAnimation() else lastFrame = 0L
+    }
+
+    private fun drawRing(canvas: Canvas) {
+        if (Playback.song == null) { ring.reset(); lastFrame = 0L; return }
+        val nanos = System.nanoTime()
+        val dt = if (lastFrame == 0L) 0f else ((nanos - lastFrame) / 1e9f).coerceAtMost(.1f)
+        lastFrame = nanos
+        if (ring.draw(canvas, width, height, dt)) postInvalidateOnAnimation() else lastFrame = 0L
     }
 
     private fun drawRow(c: Canvas, r: Row, t: Double, index: Int, active: Int, fade: Float) {
@@ -323,12 +338,14 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
 
     private fun alpha(color: Int, a: Float) = (color and 0xffffff) or ((a.coerceIn(0f, 1f) * 255).toInt() shl 24)
 
-    private fun stopBrowsing() {
+    private fun stopBrowsing(seconds: Float) {
         removeCallbacks(goBack)
         if (!browsing) return
         scroller.forceFinished(true)
         browsing = false
         leaving = 1f
+        glide = seconds
+        glideFrom = scroll
         invalidate()
     }
 
@@ -349,12 +366,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            if (Playback.lyrics?.synced != true) return true
-            val y = e.y - height / 2f + scroll
-            val row = rows.find { y >= it.top && y <= it.top + it.height } ?: return true
-            if (Playback.position() >= row.plan.end && row.restored < .2f && row.plan.active) return true // nothing to see there
-            stopBrowsing()
-            Playback.seekTo(row.line.start + .01)
+            tap(e.y)
             return true
         }
     })
@@ -368,6 +380,22 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         browsing = true
         scroll = (scroll + dy).coerceIn(middle(rows.first()), middle(rows.last()))
         invalidate()
+    }
+
+    /** The finger is down: stay put. */
+    fun hold() {
+        removeCallbacks(goBack)
+        scroller.forceFinished(true)
+    }
+
+    /** Takes the song to the line at [y]. */
+    fun tap(y: Float) {
+        if (Playback.lyrics?.synced != true || scroll.isNaN()) return
+        val at = y - height / 2f + scroll
+        val row = rows.find { at >= it.top && at <= it.top + it.height } ?: return
+        if (Playback.position() >= row.plan.end && row.restored < .2f && row.plan.active) return // nothing to see there
+        stopBrowsing(.7f)
+        Playback.seekTo(row.line.start + .01)
     }
 
     fun fling(vy: Float) {
@@ -394,7 +422,7 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
     }
 
     private companion object {
-        const val RETURN_AFTER = 5000L
+        const val RETURN_AFTER = 10_000L
         const val ROW = 1.25f // line height, em
         val DIM = 0x73ffffff
     }

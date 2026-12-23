@@ -6,6 +6,8 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -17,9 +19,11 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.WindowInsets
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextClock
 import android.widget.TextView
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -28,17 +32,19 @@ import kotlin.math.roundToInt
  * Lyrics that take over the screen when the phone wakes during a song. It stays through a fingerprint or face unlock,
  * which often happens in the same press. Swipe up from the hint at the bottom, or go back, to leave.
  *
- * Tap to pause, double tap to play, triple tap for the previous song. Swiping changes the volume in the top half and
- * scrolls the lyrics below it.
+ * The top half controls the music: tap to pause or play, double tap to like, or at the sides to skip 10 seconds. Swipe
+ * sideways to change the song, up or down for the volume. The bottom half is for the lyrics: swipe to scroll, tap a line to go to it.
  */
 class LockActivity : Activity() {
+    private lateinit var clock: TextClock
+    private var shownClock: Clock? = null
     private lateinit var song: TextView
     private lateinit var hint: TextView
     private lateinit var lyrics: LyricsView
     private lateinit var volumeBar: VolumeBar
     private val audio by lazy { getSystemService(AudioManager::class.java) }
 
-    private enum class Zone { VOLUME, LYRICS, CLOSE }
+    private enum class Zone { MUSIC, LYRICS, CLOSE }
     private var zone = Zone.LYRICS
     private var downX = 0f
     private var downY = 0f
@@ -50,24 +56,36 @@ class LockActivity : Activity() {
     private var taps = 0
     private val act = Runnable {
         when (taps) {
-            1 -> { pausedHere = SystemClock.elapsedRealtime(); Playback.pause() }
-            2 -> Playback.play()
-            else -> Playback.previous()
+            1 -> if (Playback.playing) { pausedHere = SystemClock.elapsedRealtime(); Playback.pause() } else Playback.play()
+            2 -> if (side == 0) when (Playback.like()) {
+                Playback.Like.DONE -> flash("", heart = true)
+                Playback.Like.ALREADY -> flash("Already liked", heart = true)
+                Playback.Like.UNAVAILABLE -> flash("This music app doesn't let other apps like songs")
+            }
         }
         taps = 0
     }
-    /** When a tap here paused the music, so the screen can stay for the double tap that resumes it. */
+    /** Where the first tap was: -1 for the left third, 0 for the middle, 1 for the right third. */
+    private var side = 0
+    private var sideways = false
+    private lateinit var flash: TextView
+    /** When a tap here paused the music, so the screen can stay for the tap that resumes it. */
     private var pausedHere = 0L
     private val background = HaloBackground(showArt = true)
     private val onChange: () -> Unit = {
         background.invalidateSelf()
         song.text = Playback.song?.let { listOf(it.title, it.artist).filter(String::isNotBlank).joinToString(" · ") }
-        hint.text = if (Playback.playing) "Tap to pause · Swipe up here to close" else "Paused · Double tap to play"
+        hint.text = if (Playback.playing) "Tap the top half to pause · Swipe up here to close" else "Paused · Tap the top half to play"
+        if (Prefs.clock !== shownClock) {
+            shownClock = Prefs.clock.also { it.applyTo(clock) }
+            clock.visibility = if (Prefs.clock.hidden) View.GONE else View.VISIBLE
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        clock = TextClock(this).apply { setTextColor(Color.WHITE); gravity = Gravity.CENTER }
         song = label(15f, WHITE_70)
         hint = label(13f, WHITE_70)
         lyrics = LyricsView(this)
@@ -75,10 +93,7 @@ class LockActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = this@LockActivity.background
-            addView(TextClock(context).apply {
-                format12Hour = "h:mm"; format24Hour = "H:mm"
-                textSize = 56f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32).toInt() })
+            addView(clock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32).toInt() })
             addView(song)
             addView(volumeBar, LinearLayout.LayoutParams(-1, dp(20).toInt()))
             addView(lyrics, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -89,7 +104,21 @@ class LockActivity : Activity() {
             }
         }
         root.setOnTouchListener { _, e -> touch(root, e); true }
-        setContentView(root)
+        flash = label(26f, Color.WHITE).apply {
+            alpha = 0f; maxLines = 2
+            typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(dp(12), 0f, 0f, 0xc0000000.toInt())
+        }
+        setContentView(FrameLayout(this).apply {
+            addView(root, FrameLayout.LayoutParams(-1, -1))
+            addView(flash, FrameLayout.LayoutParams(-1, -2))
+            // Keep Android's back gesture off the edges here, so that sideways swipes can start there. It allows 200 dp.
+            addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                val y = v.height / 4
+                flash.translationY = v.height * .28f
+                v.systemGestureExclusionRects = listOf(Rect(0, y - dp(100).toInt(), v.width, y + dp(100).toInt()))
+            }
+        })
         Playback.listen(onChange)
         onChange()
     }
@@ -127,33 +156,69 @@ class LockActivity : Activity() {
                 main.removeCallbacks(act)
                 downX = e.x; downY = e.y; lastY = e.y; moved = false
                 zone = when {
-                    e.y < root.height / 2f -> Zone.VOLUME
+                    e.y < root.height / 2f -> Zone.MUSIC
                     e.y > hint.top - dp(40) -> Zone.CLOSE
                     else -> Zone.LYRICS
                 }
+                if (zone != Zone.MUSIC) lyrics.hold()
                 startVolume = Playback.volume(audio)
                 speed?.recycle()
                 speed = VelocityTracker.obtain().apply { addMovement(e) }
             }
             MotionEvent.ACTION_MOVE -> {
                 speed?.addMovement(e)
-                if (!moved && hypot(e.x - downX, e.y - downY) > dp(12)) { moved = true; lastY = e.y }
+                if (!moved && hypot(e.x - downX, e.y - downY) > dp(12)) {
+                    moved = true; lastY = e.y; taps = 0
+                    sideways = abs(e.x - downX) > abs(e.y - downY)
+                }
                 if (moved && zone == Zone.LYRICS) lyrics.drag(lastY - e.y)
-                if (moved && zone == Zone.VOLUME) changeVolume(root, downY - e.y)
+                if (moved && zone == Zone.MUSIC && !sideways) changeVolume(root, downY - e.y)
                 lastY = e.y
             }
             MotionEvent.ACTION_UP -> {
-                if (!moved && e.eventTime - e.downTime < 400) taps++
+                if (!moved && e.eventTime - e.downTime < 400) {
+                    if (zone == Zone.MUSIC) tapped(e.x / root.width) else if (e.y < hint.top) lyrics.tap(e.y - lyrics.top)
+                }
+                if (moved && zone == Zone.MUSIC && sideways && abs(e.x - downX) > dp(60)) {
+                    if (e.x < downX) { Playback.next(); flash("Next") } else { Playback.previous(); flash("Previous") }
+                }
                 if (moved && zone == Zone.CLOSE && downY - e.y > dp(60)) finish()
                 if (moved && zone == Zone.LYRICS) {
                     speed?.computeCurrentVelocity(1000)
                     lyrics.fling(speed?.yVelocity ?: 0f)
-                    lyrics.release()
                 }
+                if (zone != Zone.MUSIC) lyrics.release()
                 // Wait for a possible further tap before acting.
                 if (taps > 0) main.postDelayed(act, TAP_GAP)
             }
-            MotionEvent.ACTION_CANCEL -> { taps = 0; if (zone == Zone.LYRICS) lyrics.release() }
+            MotionEvent.ACTION_CANCEL -> { taps = 0; if (zone != Zone.MUSIC) lyrics.release() }
+        }
+    }
+
+    /** A tap at [x], from 0 to 1 across the screen. At the sides, each tap after the first skips another 10 seconds. */
+    private fun tapped(x: Float) {
+        val here = if (x < 1 / 3f) -1 else if (x > 2 / 3f) 1 else 0
+        if (taps == 0 || here != side) taps = 0
+        side = here
+        taps++
+        if (side != 0 && taps > 1) {
+            Playback.seekTo((Playback.position() + side * 10).coerceAtLeast(0.0))
+            flash("${if (side > 0) "+" else "\u2212"}${(taps - 1) * 10} s")
+        }
+    }
+
+    /** Shows [what] just happened, on the side it was asked for. */
+    private fun flash(what: String, heart: Boolean = false) {
+        flash.text = what
+        val picture = if (heart) getDrawable(R.drawable.ic_heart)?.apply { setBounds(0, 0, dp(88).toInt(), dp(76).toInt()) } else null
+        flash.setCompoundDrawables(null, picture, null, null)
+        flash.textSize = if (heart || what.length > 16) 16f else 26f
+        flash.gravity = when { !what.endsWith(" s") -> Gravity.CENTER; side < 0 -> Gravity.START; else -> Gravity.END }
+        flash.animate().cancel()
+        flash.alpha = 1f
+        flash.scaleX = .8f; flash.scaleY = .8f
+        flash.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(150).withEndAction {
+            flash.animate().alpha(0f).setStartDelay(650).setDuration(350)
         }
     }
 

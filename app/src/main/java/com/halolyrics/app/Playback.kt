@@ -3,6 +3,7 @@ package com.halolyrics.app
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaMetadata
+import android.media.Rating
 import android.media.session.MediaController
 import android.media.session.PlaybackState
 import android.os.Handler
@@ -64,6 +65,29 @@ object Playback {
         jumpedAt = SystemClock.elapsedRealtime()
         c.transportControls.seekTo(((t - Prefs.offset) * 1000).toLong().coerceAtLeast(0))
         changed()
+    }
+
+    enum class Like { DONE, ALREADY, UNAVAILABLE }
+
+    /** Likes the song in the music app, if that app offers it to others. Never takes a like back. */
+    fun like(): Like {
+        val c = controller.takeIf { demo == null } ?: return Like.UNAVAILABLE
+        val state = c.playbackState ?: return Like.UNAVAILABLE
+        val buttons = state.customActions.map { it to LikeButton.read("${it.name}", it.action) }
+        if (buttons.any { it.second == LikeButton.LIKED }) return Like.ALREADY
+        buttons.find { it.second == LikeButton.LIKE }?.let { (b, _) ->
+            c.transportControls.sendCustomAction(b, b.extras)
+            return Like.DONE
+        }
+        if (state.actions and PlaybackState.ACTION_SET_RATING == 0L) return Like.UNAVAILABLE
+        val now = c.metadata?.getRating(MediaMetadata.METADATA_KEY_USER_RATING)
+        if (now != null && (now.hasHeart() || now.isThumbUp)) return Like.ALREADY
+        c.transportControls.setRating(when (c.ratingType) {
+            Rating.RATING_HEART -> Rating.newHeartRating(true)
+            Rating.RATING_THUMB_UP_DOWN -> Rating.newThumbRating(true)
+            else -> return Like.UNAVAILABLE
+        })
+        return Like.DONE
     }
 
     // Volume, of this phone or of the speaker the music is cast to
@@ -215,6 +239,29 @@ object Playback {
         lyrics = null
         status = Status.IDLE
         choose()
+    }
+}
+
+/** What a music app's own button means for liking a song. Apps name these as they please. */
+enum class LikeButton {
+    LIKE, LIKED, OTHER;
+
+    companion object {
+        private val about = Regex("""\b(un)?(like|liked|love|loved|hearts?|favou?rites?|collection|thumbs? ?up)\b""")
+        private val undo = Regex("""\b(unlike|unlove|unfavou?rite|undo|remove|delete|liked|loved)\b""")
+        private val add = Regex("""\b(add|save)\b""")
+        private val bad = Regex("""\b(dislike\w*|thumbs? ?down|hate|ban)\b""")
+
+        fun read(name: String, id: String): LikeButton {
+            // The name is what the listener sees. The id only helps when the name says nothing, as in other languages.
+            for (raw in listOf(name, id.substringAfterLast('.'))) {
+                val s = raw.replace(Regex("([a-z])([A-Z])"), "$1 $2").replace(Regex("[_-]"), " ").lowercase()
+                if (bad.containsMatchIn(s)) return OTHER
+                if (!about.containsMatchIn(s)) continue
+                return if (undo.containsMatchIn(s) && !add.containsMatchIn(s)) LIKED else LIKE
+            }
+            return OTHER
+        }
     }
 }
 

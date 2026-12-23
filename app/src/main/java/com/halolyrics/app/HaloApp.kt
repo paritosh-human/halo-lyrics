@@ -70,12 +70,20 @@ object Prefs {
     var centered: Boolean
         get() = p.getBoolean("centered", false)
         set(v) = put { putBoolean("centered", v) }
+    /** The circle for songs without lyrics is drawn as whole wavy lines instead of separate arcs. */
+    var ringLines: Boolean
+        get() = p.getBoolean("ringLines", false)
+        set(v) = put { putBoolean("ringLines", v) }
     var floating: Boolean
         get() = p.getBoolean("floating", false)
         set(v) = put { putBoolean("floating", v) }
     var lockScreen: Boolean
         get() = p.getBoolean("lock", false)
         set(v) = put { putBoolean("lock", v) }
+    var clockIndex: Int
+        get() = p.getInt("clock", 0).coerceIn(CLOCKS.indices)
+        set(v) = put { putInt("clock", v) }
+    val clock get() = CLOCKS[clockIndex]
     var lockOffered: Boolean
         get() = p.getBoolean("lockOffered", false)
         set(v) { p.edit().putBoolean("lockOffered", v).apply() }

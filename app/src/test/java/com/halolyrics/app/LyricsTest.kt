@@ -98,4 +98,45 @@ class LyricsTest {
         assertEquals(14.0, both.lines[0].words.last().end, 1e-9)
         assertTrue(both.lines[1].words.last().end > 12)
     }
+
+    @Test fun `a single tone lights up its own band`() {
+        val out = FloatArray(Spectrum.BANDS)
+        fun loudest(hz: Int): Int {
+            val fft = ByteArray(1024)
+            fft[2 * (hz * 1024 / 48000)] = 100
+            Spectrum.bands(fft, 48000, out)
+            return out.indices.maxBy { out[it] }
+        }
+        val (low, mid, high) = listOf(100, 1000, 8000).map(::loudest)
+        assertTrue("$low $mid $high", low < 8 && mid in 16..22 && high in 29..35)
+        Spectrum.bands(ByteArray(1024), 48000, out)
+        assertTrue(out.all { it == 0f })
+    }
+
+    @Test fun `the ghost repeats the sound a second later and silence stays still`() {
+        val live = FloatArray(1)
+        val v = Versions(live)
+        val ghost = HashMap<Long, Float>()
+        for (t in 0L..4000L step 16) {
+            live[0] = if (t in 496..800) 1f else 0f
+            v.step(t, .016f)
+            ghost[t] = v.all[1][0]
+            if (t < 496) assertTrue(v.all.all { it[0] == 0f })
+            if (t == 496L) assertEquals(1f, v.all[3][0], .01f)   // a hit shows at once
+            if (t == 800L) assertTrue(v.all[3][0] < 1.3f && v.all[2][0] > .3f)
+        }
+        assertEquals(0f, ghost[1440L]!!, 0f)
+        assertEquals(1f, ghost[1520L]!!, 0f)
+        assertEquals(0f, ghost[1840L]!!, 0f)
+        assertTrue(v.all.all { it[0] < .01f })
+    }
+
+    @Test fun `finds the like button and never the opposite`() {
+        fun read(name: String, id: String = "x") = LikeButton.read(name, id)
+        for (n in listOf("Like", "Add to Liked Songs", "Thumbs up", "Favorite", "Save to collection")) assertEquals(n, LikeButton.LIKE, read(n))
+        for (n in listOf("Unlike", "Remove from Liked Songs", "Undo like", "Liked")) assertEquals(n, LikeButton.LIKED, read(n))
+        for (n in listOf("Dislike", "Thumbs down", "Shuffle off", "Repeat off")) assertEquals(n, LikeButton.OTHER, read(n))
+        assertEquals(LikeButton.LIKE, read("Mag ich", "com.player.ADD_TO_COLLECTION"))
+        assertEquals(LikeButton.LIKED, read("Entfernen", "com.player.REMOVE_FROM_COLLECTION"))
+    }
 }
