@@ -237,39 +237,43 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
             text.color = alpha(Color.WHITE, fade)
             text.shader = when {
                 front >= 0 -> gradient(x + front - plan.soft, x + front, Color.TRANSPARENT, Color.WHITE)
-                h < 1 -> gradient(x + h * w - em * .3f, x + h * w, Color.WHITE, DIM)
+                h < 1 -> gradient(x + h * w - em * .5f, x + h * w + em * .25f, Color.WHITE, DIM)
                 else -> null
             }
             c.drawText(word.text, x, y, text)
             text.shader = null
         }
-        if (t >= word.start && over < SweepPlan.WAIT) drawGlow(c, word.text, x, y, w, r.y[j], h, em, fade)
+        if (t >= word.start && over < SweepPlan.WAIT) {
+            // It is wide, so it swells and sinks at the ends of the word instead of jumping.
+            val swell = min((t - word.start) / .09, 1 - max(0.0, over) / SweepPlan.WAIT).coerceIn(0.0, 1.0).toFloat()
+            drawGlow(c, word.text, x, y, w, r.y[j], h, em, fade * swell)
+        }
         if (front >= 0 && age < done / plan.speed + SweepPlan.LIFE + .1) drawDust(c, r, j, age, baseline, fade)
     }
 
-    /** The glowing word, masked down to a band around the light. */
+    /** The glowing word, masked down to a broad, soft band around the light: brightest there and fading both ways. */
     private fun drawGlow(c: Canvas, s: String, x: Float, y: Float, w: Float, top: Float, h: Float, em: Float, fade: Float) {
         val at = x + h * w
-        val band = min(1.1f * em, w * .5f)
-        val from = at - band
-        val to = at + .5f * em
-        box.set(max(x - .8f * em, from), top - .8f * em, min(x + w + .8f * em, to), top + (ROW + .8f) * em)
+        val behind = min(1.9f * em, w * .5f + .8f * em)
+        val ahead = 1.1f * em
+        val from = at - behind
+        val to = at + ahead
+        val room = 1.2f * em // for the glow outside the letters
+        box.set(max(x - room, from), top - room, min(x + w + room, to), top + ROW * em + room)
         if (box.width() <= 0) return
         // Whole pixels, or the layer's half-covered edges escape the mask and show as thin lines.
         box.set(floor(box.left), floor(box.top), ceil(box.right), ceil(box.bottom))
         val layer = c.saveLayer(box, null)
         text.color = alpha(Prefs.theme.accent, fade)
-        for ((radius, col) in arrayOf(1f to Prefs.theme.glow, .6f to Prefs.theme.accent, .2f to Prefs.theme.accent)) {
+        for ((radius, col) in arrayOf(1.2f to Prefs.theme.glow, .65f to Prefs.theme.accent, .2f to Prefs.theme.accent)) {
             text.setShadowLayer(radius * em, 0f, 0f, alpha(col, fade))
             c.drawText(s, x, y, text)
         }
         text.clearShadowLayer()
-        val span = to - from
-        val solid = (band * .65f / span)
-        val edge = max(solid, (band - .1f * em) / span)
+        val peak = behind / (behind + ahead)
         mask.shader = LinearGradient(from, 0f, to, 0f,
-            intArrayOf(Color.TRANSPARENT, Color.BLACK, Color.BLACK, 0x59000000, Color.TRANSPARENT),
-            floatArrayOf(0f, solid, edge, max(edge, (band + .15f * em) / span), 1f), Shader.TileMode.CLAMP)
+            intArrayOf(Color.TRANSPARENT, 0x38000000, 0xb8000000.toInt(), Color.BLACK, 0xa0000000.toInt(), 0x28000000, Color.TRANSPARENT),
+            floatArrayOf(0f, peak * .3f, peak * .68f, peak, peak + (1 - peak) * .35f, peak + (1 - peak) * .72f, 1f), Shader.TileMode.CLAMP)
         c.drawPaint(mask)
         c.restoreToCount(layer)
     }
@@ -388,14 +392,15 @@ class LyricsView(context: Context, private val scale: Float = 1f, private val in
         scroller.forceFinished(true)
     }
 
-    /** Takes the song to the line at [y]. */
-    fun tap(y: Float) {
-        if (Playback.lyrics?.synced != true || scroll.isNaN()) return
+    /** Takes the song to the line at [y], if there is one. */
+    fun tap(y: Float): Boolean {
+        if (Playback.lyrics?.synced != true || scroll.isNaN()) return false
         val at = y - height / 2f + scroll
-        val row = rows.find { at >= it.top && at <= it.top + it.height } ?: return
-        if (Playback.position() >= row.plan.end && row.restored < .2f && row.plan.active) return // nothing to see there
+        val row = rows.find { at >= it.top && at <= it.top + it.height } ?: return false
+        if (Playback.position() >= row.plan.end && row.restored < .2f && row.plan.active) return false // nothing to see there
         stopBrowsing(.7f)
         Playback.seekTo(row.line.start + .01)
+        return true
     }
 
     fun fling(vy: Float) {

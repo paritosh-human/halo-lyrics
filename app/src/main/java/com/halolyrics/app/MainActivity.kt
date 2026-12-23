@@ -33,8 +33,8 @@ import android.widget.TextView
 import android.widget.Toast
 
 class MainActivity : Activity() {
-    private lateinit var title: TextView
-    private lateinit var artist: TextView
+    private lateinit var title: Marquee
+    private lateinit var artist: Marquee
     private lateinit var message: TextView
     private lateinit var action: Button
     private lateinit var demo: Button
@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var offset: TextView
     private val background = HaloBackground(showArt = true)
     private val onChange: () -> Unit = { render() }
+    private val stayOn by lazy { StayOn(window) }
     /** A switch that is waiting for the "display over other apps" permission. */
     private var pending: (() -> Unit)? = null
 
@@ -57,11 +58,11 @@ class MainActivity : Activity() {
                 v.setPadding(b.left, b.top, b.right, b.bottom); i
             }
         }
-        title = label(17f, Color.WHITE).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD }
-        artist = label(13f, WHITE_70)
+        title = Marquee(this, 17f, Color.WHITE, bold = true)
+        artist = Marquee(this, 13f, WHITE_70)
         root.addView(row().apply {
             setPadding(px(20), px(8), px(8), px(8))
-            addView(column().apply { addView(title); addView(artist) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(column().apply { addView(title, LinearLayout.LayoutParams(-1, -2)); addView(artist, LinearLayout.LayoutParams(-1, -2)) }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(icon(R.drawable.ic_search, "Find other lyrics") { searchDialog() })
             addView(icon(R.drawable.ic_tune, "Settings") { settingsDialog() })
         })
@@ -128,8 +129,7 @@ class MainActivity : Activity() {
         ).joinToString(" · ")
         play.setImageResource(if (Playback.playing) R.drawable.ic_pause else R.drawable.ic_play)
         offset.text = "%+.2f s".format(Prefs.offset)
-        if (Playback.playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        stayOn.update()
 
         fun say(text: String, button: String? = null, onClick: () -> Unit = {}) {
             message.text = text
@@ -250,7 +250,7 @@ class MainActivity : Activity() {
             columnCount = 4
             CLOCKS.forEachIndexed { i, clock ->
                 val face = if (clock.hidden) label(13f, WHITE_70).apply { text = clock.name }
-                    else TextClock(context).apply { clock.applyTo(this, .28f); setTextColor(Color.WHITE) }
+                    else TextClock(context).apply { clock.applyTo(this, .19f); setTextColor(Color.WHITE) }
                 addView(face.apply {
                     gravity = Gravity.CENTER
                     contentDescription = "Clock: ${clock.name}"
@@ -261,12 +261,24 @@ class MainActivity : Activity() {
                 })
             }
         }
+        fun choice(names: List<String>, chosen: Int, pick: (Int) -> Unit) = RadioGroup(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            names.forEachIndexed { i, name ->
+                addView(RadioButton(context).apply {
+                    id = View.generateViewId()
+                    text = name; textSize = 16f; minHeight = px(48); setPadding(px(4), 0, px(20), 0)
+                    isChecked = i == chosen
+                    setOnClickListener { pick(i) }
+                })
+            }
+        }
         val body = column().apply {
             setPadding(px(24), px(8), px(24), px(8))
             addView(toggle("Floating window", Prefs.floating, permitted { Prefs.floating = it }))
             addView(toggle("Take over the screen on wake", Prefs.lockScreen, permitted { Prefs.lockScreen = it }))
             addView(label(14f, WHITE_70).apply { text = "Clock on the wake screen" })
             addView(clocks)
+            addView(toggle("Tutorial tips for the next ${Prefs.TIP_SONGS} songs", Prefs.tipsLeft > 0) { Prefs.tipsLeft = if (it) Prefs.TIP_SONGS else 0 })
             addView(toggle("Centre the text", Prefs.centered) { Prefs.centered = it })
             addView(label(14f, WHITE_70).apply { text = "Text size" })
             addView(SeekBar(context).apply {
@@ -278,17 +290,9 @@ class MainActivity : Activity() {
                 })
             }, LinearLayout.LayoutParams(-1, px(48)))
             addView(label(14f, WHITE_70).apply { text = "Songs without lyrics" })
-            addView(RadioGroup(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                listOf("Arcs" to false, "Lines" to true).forEach { (name, lines) ->
-                    addView(RadioButton(context).apply {
-                        id = View.generateViewId()
-                        text = name; textSize = 16f; minHeight = px(48); setPadding(px(4), 0, px(24), 0)
-                        isChecked = Prefs.ringLines == lines
-                        setOnClickListener { Prefs.ringLines = lines }
-                    })
-                }
-            })
+            addView(choice(listOf("Arcs", "Lines"), if (Prefs.ringLines) 1 else 0) { Prefs.ringLines = it == 1 })
+            addView(label(14f, WHITE_70).apply { text = "Height of the ring's waves" })
+            addView(choice(listOf("Log", "Both", "Linear"), Prefs.ringHeight) { Prefs.ringHeight = it })
             addView(label(14f, WHITE_70).apply { text = "Background: gradients" })
             addView(palette(solid = false))
             addView(label(14f, WHITE_70).apply { text = "Background: solid colours"; setPadding(0, px(12), 0, 0) })

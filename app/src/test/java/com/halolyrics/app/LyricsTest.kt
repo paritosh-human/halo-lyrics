@@ -139,4 +139,16 @@ class LyricsTest {
         assertEquals(LikeButton.LIKE, read("Mag ich", "com.player.ADD_TO_COLLECTION"))
         assertEquals(LikeButton.LIKED, read("Entfernen", "com.player.REMOVE_FROM_COLLECTION"))
     }
+
+    @Test fun `linear height favours loud sounds and both agree at the top`() {
+        fun level(strength: Int, linear: Float): Float {
+            val fft = ByteArray(1024).also { it[2 * 21] = strength.toByte(); it[2 * 21 + 1] = strength.toByte() }
+            return FloatArray(Spectrum.BANDS).also { Spectrum.bands(fft, 48000, it, linear) }.max()
+        }
+        val (log, both, linear) = listOf(0f, .5f, 1f).map { level(15, it) }
+        assertTrue("$log $both $linear", linear < .3f && log > .5f)
+        assertEquals((log + linear) / 2, both, .001f)
+        assertEquals(1f, level(127, 0f), .01f)
+        assertEquals(1f, level(127, 1f), .01f)
+    }
 }

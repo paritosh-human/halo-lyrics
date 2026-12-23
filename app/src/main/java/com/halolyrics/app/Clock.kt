@@ -22,18 +22,18 @@ class Clock(
     }
 
     private fun pattern(t: String): CharSequence = if (date.isEmpty()) t else SpannableString("$t\n$date").apply {
-        setSpan(RelativeSizeSpan(.32f), t.length + 1, length, Spanned.SPAN_EXCLUSIVE_INCLUSIVE)
+        setSpan(RelativeSizeSpan(.22f), t.length + 1, length, Spanned.SPAN_EXCLUSIVE_INCLUSIVE)
     }
 }
 
 /** The chosen one is saved by its place in this list, so only add to the end. */
 val CLOCKS = listOf(
-    Clock("Classic", "h:mm", 56f, "sans-serif"),
-    Clock("Thin", "h:mm", 76f, "sans-serif-thin"),
-    Clock("Bold", "h:mm", 68f, "sans-serif-black"),
-    Clock("Stacked", "hh\nmm", 84f, "sans-serif-black", lines = .8f),
-    Clock("With date", "h:mm", 60f, "sans-serif-light", date = "EEEE, d MMMM"),
-    Clock("Seconds", "h:mm:ss", 48f, "monospace"),
-    Clock("Serif", "h:mm", 64f, "serif", Typeface.ITALIC),
+    Clock("Classic", "h:mm", 86f, "sans-serif"),
+    Clock("Thin", "h:mm", 112f, "sans-serif-thin"),
+    Clock("Bold", "h:mm", 100f, "sans-serif-black"),
+    Clock("Stacked", "hh\nmm", 120f, "sans-serif-black", lines = .8f),
+    Clock("With date", "h:mm", 90f, "sans-serif-light", date = "EEEE, d MMMM"),
+    Clock("Seconds", "h:mm:ss", 68f, "monospace"),
+    Clock("Serif", "h:mm", 96f, "serif", Typeface.ITALIC),
     Clock("None", "", 56f, "sans-serif"),
 )

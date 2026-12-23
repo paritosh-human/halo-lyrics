@@ -39,6 +39,9 @@ class Ring(private val context: Context, private val low: Boolean) {
     }
     private var blurFor = 0f
     private val strength = FloatArray(ARCS)
+    private val heights = FloatArray(ARCS)
+    private class Twinkle(val on: Int, val at: Float, val life: Float, val size: Float) { var age = 0f }
+    private val twinkles = ArrayList<Twinkle>()
     private val sparks = ArrayList<Spark>()
     private val path = Path()
     private val px = FloatArray(72)
@@ -51,7 +54,7 @@ class Ring(private val context: Context, private val low: Boolean) {
     private var averageBass = 0f
     private var sinceBeat = 0f
 
-    fun reset() { shown = 0f; sparks.clear() }
+    fun reset() { shown = 0f; sparks.clear(); twinkles.clear() }
 
     /** Returns whether anything is still moving. */
     fun draw(c: Canvas, w: Int, h: Int, dt: Float): Boolean {
@@ -74,6 +77,12 @@ class Ring(private val context: Context, private val low: Boolean) {
 
         step = dt
         if (theme !== colored) { colored = theme; colors = colorsOf(theme.glow) }
+        // A few twinkles on the lines, only while there is sound.
+        val twinkling = twinkles.iterator()
+        while (twinkling.hasNext()) { val k = twinkling.next(); k.age += dt; if (k.age >= k.life) twinkling.remove() }
+        if (Playback.playing && Spectrum.real && twinkles.size < 5 && Random.nextFloat() < dt * 9 * levels.average()) {
+            twinkles += Twinkle(Random.nextInt(ARCS), Random.nextFloat(), .35f + Random.nextFloat() * .4f, .6f + Random.nextFloat() * .4f)
+        }
         if (!Prefs.ringLines) drawArcs(c, x, y, r, size)
         else for (k in CURVES - 1 downTo 0) {
             shape(k, x, y, r)
@@ -81,6 +90,10 @@ class Ring(private val context: Context, private val low: Boolean) {
                 line.strokeWidth = r * WIDTHS[pass]
                 line.color = fade(colors[k], shown * ALPHAS[pass] * if (k == GHOST) .5f else 1f)
                 c.drawPath(path, line)
+            }
+            for (t in twinkles) if (t.on % CURVES == k) {
+                val i = (t.at * (px.size - 1)).toInt()
+                drawTwinkle(c, t, px[i], py[i], r)
             }
         }
 
@@ -102,7 +115,21 @@ class Ring(private val context: Context, private val low: Boolean) {
             dot.color = fade(color, shown * (1 - q))
             c.drawCircle(sx, sy, z, dot)
         }
-        return Playback.playing || shown < 1 || sparks.isNotEmpty() || Spectrum.versions.all.any { v -> v.any { it > .01f } }
+        return Playback.playing || shown < 1 || sparks.isNotEmpty() || twinkles.isNotEmpty() || Spectrum.versions.all.any { v -> v.any { it > .01f } }
+    }
+
+    /** A tiny four-pointed star that swells and fades. */
+    private fun drawTwinkle(c: Canvas, t: Twinkle, x: Float, y: Float, r: Float) {
+        val shine = sin(t.age / t.life * PI.toFloat()).coerceAtLeast(0f)
+        val z = r * .075f * t.size * shine
+        dot.color = fade(Prefs.theme.accent, shown * shine * .85f)
+        c.drawCircle(x, y, r * .016f * t.size, dot)
+        path.rewind()
+        val w = z * .13f
+        path.moveTo(x, y - z); path.lineTo(x + w, y - w); path.lineTo(x + z, y); path.lineTo(x + w, y + w)
+        path.lineTo(x, y + z); path.lineTo(x - w, y + w); path.lineTo(x - z, y); path.lineTo(x - w, y - w)
+        path.close()
+        c.drawPath(path, dot)
     }
 
     private fun addSpark() {
@@ -143,6 +170,7 @@ class Ring(private val context: Context, private val low: Boolean) {
             box.set(x - r, y - r, x + r, y + r)
             path.arcTo(box, Math.toDegrees((middle + reach).toDouble()).toFloat(), -Math.toDegrees(2.0 * reach).toFloat())
             path.close()
+            heights[i] = tall
             strength[i] = dim * (.4f + .6f * level)
         }
         // A blurred copy of each arc, without its base so that the circle keeps its colours, lies under the lines.
@@ -159,6 +187,12 @@ class Ring(private val context: Context, private val low: Boolean) {
             thin.strokeWidth = r * .024f
             thin.color = fade(colors[i % CURVES], shown * (.35f + .5f * strength[i]))
             c.drawPath(arcs[i], thin)
+        }
+        for (t in twinkles) {
+            val q = (t.at - .5f) * 1.5f // not at the very ends, where arcs meet
+            val d = r + heights[t.on] * cos(q * PI.toFloat() / 2).let { it * it }
+            val a = turn / 4 + (t.on + .5f) * turn / ARCS + q * reach
+            drawTwinkle(c, t, x + cos(a) * d, y + sin(a) * d, r)
         }
     }
 

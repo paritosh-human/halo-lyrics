@@ -8,10 +8,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -25,21 +27,25 @@ import android.widget.TextClock
 import android.widget.TextView
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
  * Lyrics that take over the screen when the phone wakes during a song. It stays through a fingerprint or face unlock,
- * which often happens in the same press. Swipe up from the hint at the bottom, or go back, to leave.
+ * which often happens in the same press. Swipe up from the song name at the bottom, or go back, to leave.
  *
  * The top half controls the music: tap to pause or play, double tap to like, or at the sides to skip 10 seconds. Swipe
  * sideways to change the song, up or down for the volume. The bottom half is for the lyrics: swipe to scroll, tap a line to go to it.
+ *
+ * Left alone, the clock fades. Then a tap anywhere only brings it back, so a stray touch doesn't change the music.
  */
 class LockActivity : Activity() {
     private lateinit var clock: TextClock
     private var shownClock: Clock? = null
-    private lateinit var song: TextView
-    private lateinit var hint: TextView
+    private val stayOn by lazy { StayOn(window) }
+    private lateinit var song: Marquee
+    private lateinit var tip: TextView
     private lateinit var lyrics: LyricsView
     private lateinit var volumeBar: VolumeBar
     private val audio by lazy { getSystemService(AudioManager::class.java) }
@@ -56,9 +62,13 @@ class LockActivity : Activity() {
     private var taps = 0
     private val act = Runnable {
         when (taps) {
-            1 -> if (Playback.playing) { pausedHere = SystemClock.elapsedRealtime(); Playback.pause() } else Playback.play()
+            1 -> if (Playback.playing) {
+                pausedHere = SystemClock.elapsedRealtime()
+                Playback.pause()
+                used(Tip.PLAY, "Paused. Tap the top half to play")
+            } else { Playback.play(); used(Tip.PLAY) }
             2 -> if (side == 0) when (Playback.like()) {
-                Playback.Like.DONE -> flash("", heart = true)
+                Playback.Like.DONE -> { flash("", heart = true); used(Tip.LIKE) }
                 Playback.Like.ALREADY -> flash("Already liked", heart = true)
                 Playback.Like.UNAVAILABLE -> flash("This music app doesn't let other apps like songs")
             }
@@ -74,8 +84,9 @@ class LockActivity : Activity() {
     private val background = HaloBackground(showArt = true)
     private val onChange: () -> Unit = {
         background.invalidateSelf()
-        song.text = Playback.song?.let { listOf(it.title, it.artist).filter(String::isNotBlank).joinToString(" · ") }
-        hint.text = if (Playback.playing) "Tap the top half to pause · Swipe up here to close" else "Paused · Tap the top half to play"
+        song.text = Playback.song?.let { listOf(it.title, it.artist).filter(String::isNotBlank).joinToString(" · ") }.orEmpty()
+        if (started) tipForSong()
+        stayOn.update()
         if (Prefs.clock !== shownClock) {
             shownClock = Prefs.clock.also { it.applyTo(clock) }
             clock.visibility = if (Prefs.clock.hidden) View.GONE else View.VISIBLE
@@ -86,18 +97,24 @@ class LockActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         clock = TextClock(this).apply { setTextColor(Color.WHITE); gravity = Gravity.CENTER }
-        song = label(15f, WHITE_70)
-        hint = label(13f, WHITE_70)
+        song = Marquee(this, 15f, WHITE_70, centered = true).apply { setPadding(dp(24).toInt(), dp(4).toInt(), dp(24).toInt(), dp(4).toInt()) }
+        tip = label(14f, Color.WHITE).apply {
+            alpha = 0f; maxLines = 2
+            background = GradientDrawable().apply { cornerRadius = dp(16); setColor(0x66000000); setStroke(dp(1).toInt(), 0x30ffffff) }
+            setPadding(dp(14).toInt(), dp(7).toInt(), dp(14).toInt(), dp(7).toInt())
+        }
         lyrics = LyricsView(this)
         volumeBar = VolumeBar(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = this@LockActivity.background
-            addView(clock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32).toInt() })
-            addView(song)
+            addView(clock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20).toInt() })
+            addView(tip, LinearLayout.LayoutParams(-2, -2).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; topMargin = dp(4).toInt(); leftMargin = dp(16).toInt(); rightMargin = leftMargin
+            })
             addView(volumeBar, LinearLayout.LayoutParams(-1, dp(20).toInt()))
             addView(lyrics, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(hint)
+            addView(song, LinearLayout.LayoutParams(-1, -2))
             setOnApplyWindowInsetsListener { v, i ->
                 val b = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
                 v.setPadding(b.left, b.top, b.right, b.bottom + dp(12).toInt()); i
@@ -127,15 +144,25 @@ class LockActivity : Activity() {
         super.onResume()
         val waiting = pausedHere > 0 && SystemClock.elapsedRealtime() - pausedHere < STAY_PAUSED
         if (!Playback.playing && !waiting) finish()
+        wake()
+        tipForSong()
     }
 
     override fun onStart() {
         super.onStart()
         Overlay.screenShown()
+        started = true
+        val left = songTipUntil - SystemClock.uptimeMillis()
+        if (left > 1000 && Playback.song == tippedSong) showTip(songTipText, left) // it was cut short
+        tipForSong()
     }
 
     override fun onStop() {
         Overlay.screenHidden()
+        started = false
+        main.removeCallbacks(sleep)
+        main.removeCallbacks(songTip)
+        waitingSong = null
         super.onStop()
     }
 
@@ -143,7 +170,8 @@ class LockActivity : Activity() {
     override fun onUserLeaveHint() = finish()
 
     override fun onDestroy() {
-        main.removeCallbacks(act)
+        main.removeCallbacksAndMessages(null)
+        stayOn.stop()
         speed?.recycle()
         speed = null
         Playback.unlisten(onChange)
@@ -154,10 +182,11 @@ class LockActivity : Activity() {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 main.removeCallbacks(act)
+                main.removeCallbacks(sleep)
                 downX = e.x; downY = e.y; lastY = e.y; moved = false
                 zone = when {
                     e.y < root.height / 2f -> Zone.MUSIC
-                    e.y > hint.top - dp(40) -> Zone.CLOSE
+                    e.y > song.top - dp(40) -> Zone.CLOSE
                     else -> Zone.LYRICS
                 }
                 if (zone != Zone.MUSIC) lyrics.hold()
@@ -170,28 +199,35 @@ class LockActivity : Activity() {
                 if (!moved && hypot(e.x - downX, e.y - downY) > dp(12)) {
                     moved = true; lastY = e.y; taps = 0
                     sideways = abs(e.x - downX) > abs(e.y - downY)
+                    wake()
                 }
                 if (moved && zone == Zone.LYRICS) lyrics.drag(lastY - e.y)
                 if (moved && zone == Zone.MUSIC && !sideways) changeVolume(root, downY - e.y)
                 lastY = e.y
             }
             MotionEvent.ACTION_UP -> {
-                if (!moved && e.eventTime - e.downTime < 400) {
-                    if (zone == Zone.MUSIC) tapped(e.x / root.width) else if (e.y < hint.top) lyrics.tap(e.y - lyrics.top)
+                val woken = asleep || e.eventTime < deafUntil
+                if (asleep) deafUntil = e.eventTime + 400 // a second tap in the same go is no command either
+                wake()
+                if (!woken && !moved && e.eventTime - e.downTime < 400) {
+                    if (zone == Zone.MUSIC) tapped(e.x / root.width) else if (e.y < song.top && lyrics.tap(e.y - lyrics.top)) used(Tip.JUMP)
                 }
                 if (moved && zone == Zone.MUSIC && sideways && abs(e.x - downX) > dp(60)) {
                     if (e.x < downX) { Playback.next(); flash("Next") } else { Playback.previous(); flash("Previous") }
+                    used(Tip.SONG)
                 }
+                if (moved && zone == Zone.MUSIC && !sideways) used(Tip.VOLUME)
                 if (moved && zone == Zone.CLOSE && downY - e.y > dp(60)) finish()
                 if (moved && zone == Zone.LYRICS) {
                     speed?.computeCurrentVelocity(1000)
                     lyrics.fling(speed?.yVelocity ?: 0f)
+                    used(Tip.SCROLL)
                 }
                 if (zone != Zone.MUSIC) lyrics.release()
                 // Wait for a possible further tap before acting.
                 if (taps > 0) main.postDelayed(act, TAP_GAP)
             }
-            MotionEvent.ACTION_CANCEL -> { taps = 0; if (zone != Zone.MUSIC) lyrics.release() }
+            MotionEvent.ACTION_CANCEL -> { taps = 0; wake(); if (zone != Zone.MUSIC) lyrics.release() }
         }
     }
 
@@ -204,6 +240,7 @@ class LockActivity : Activity() {
         if (side != 0 && taps > 1) {
             Playback.seekTo((Playback.position() + side * 10).coerceAtLeast(0.0))
             flash("${if (side > 0) "+" else "\u2212"}${(taps - 1) * 10} s")
+            used(Tip.SKIP)
         }
     }
 
@@ -220,6 +257,66 @@ class LockActivity : Activity() {
         flash.animate().scaleX(1f).scaleY(1f).setStartDelay(0).setDuration(150).withEndAction {
             flash.animate().alpha(0f).setStartDelay(650).setDuration(350)
         }
+    }
+
+    // The clock, and with it the controls
+
+    private var asleep = false
+    private var deafUntil = 0L
+    private val sleep = Runnable {
+        asleep = true
+        taps = 0
+        clock.animate().alpha(0f).setDuration(2500)
+    }
+
+    /** Shows the clock and starts waiting again. Without a clock there would be no sign of sleep, so then it never does. */
+    private fun wake() {
+        main.removeCallbacks(sleep)
+        if (asleep) clock.animate().alpha(1f).setDuration(450)
+        asleep = false
+        if (!Prefs.clock.hidden) main.postDelayed(sleep, CLOCK_STAYS)
+    }
+
+    // Tips, for the first songs after they are turned on
+
+    private var started = false
+    private var tipUntil = 0L
+    private val hideTip = Runnable { tip.animate().alpha(0f).setDuration(500) }
+
+    private val songTip = Runnable {
+        // It can open while the screen is still off, where nobody would see the tip.
+        val seen = started && getSystemService(PowerManager::class.java).isInteractive
+        if (seen && Prefs.tipsLeft > 0) {
+            tippedSong = waitingSong
+            songTipText = Prefs.nextTip().text
+            songTipUntil = SystemClock.uptimeMillis() + SONG_TIP
+            showTip(songTipText, SONG_TIP)
+        }
+        waitingSong = null
+    }
+    private var waitingSong: Song? = null
+
+    /** Each new song brings the next tip. */
+    private fun tipForSong() {
+        val s = Playback.song
+        if (s == null || s == tippedSong || s == waitingSong || Prefs.tipsLeft == 0) return
+        waitingSong = s
+        main.removeCallbacks(songTip)
+        main.postDelayed(songTip, max(600L, tipUntil - SystemClock.uptimeMillis())) // after the tip for a swipe, if any
+    }
+
+    /** A control was used, so show its own tip. */
+    private fun used(t: Tip, text: String = t.text) {
+        if (Prefs.tipsLeft == 0) return
+        showTip(text, 4000)
+        tipUntil = SystemClock.uptimeMillis() + 3000
+    }
+
+    private fun showTip(text: String, stay: Long) {
+        tip.text = text
+        tip.animate().alpha(1f).setDuration(300)
+        main.removeCallbacks(hideTip)
+        main.postDelayed(hideTip, stay)
     }
 
     /** Swiping across 40% of the screen's height covers the whole range. */
@@ -263,7 +360,13 @@ class LockActivity : Activity() {
 
     private companion object {
         const val TAP_GAP = 300L
-        const val STAY_PAUSED = 10 * 60_000L
+        const val CLOCK_STAYS = 15_000L
+        /** The song that last brought a tip, so that waking the phone again during it doesn't use up another. */
+        var tippedSong: Song? = null
+        const val SONG_TIP = 10_000L
+        var songTipText = ""
+        var songTipUntil = 0L
+        const val STAY_PAUSED = StayOn.AFTER_PAUSE
     }
 
     private fun label(size: Float, color: Int) = TextView(this).apply {

@@ -56,7 +56,7 @@ object Spectrum {
                 lastRead = now
                 val v = visualizer
                 if (v != null && runCatching { v.getFft(bytes) }.getOrNull() == Visualizer.SUCCESS && bytes.any { it.toInt() != 0 }) {
-                    bands(bytes, v.samplingRate / 1000, target)
+                    bands(bytes, v.samplingRate / 1000, target, Prefs.ringHeight / 2f)
                     lastSound = now
                 }
             }
@@ -92,9 +92,10 @@ object Spectrum {
 
     /**
      * Turns the visualiser's packed FFT (real and imaginary bytes per bin) into loudness for bands spaced evenly by ear,
-     * from 45 Hz to 14 kHz.
+     * from 45 Hz to 14 kHz. [linear] is how much of each level follows the plain strength of the sound, where loud parts
+     * stand out, and the rest follows decibels, where quiet parts show too. Both reach 1 at the same loudness.
      */
-    internal fun bands(fft: ByteArray, sampleRate: Int, out: FloatArray) {
+    internal fun bands(fft: ByteArray, sampleRate: Int, out: FloatArray, linear: Float = 0f) {
         val bins = fft.size / 2
         val width = sampleRate / fft.size.toDouble()
         fun edge(i: Int) = LOW * (HIGH / LOW).pow(i / out.size.toDouble()) / width
@@ -105,7 +106,9 @@ object Spectrum {
             for (k in from until to) peak = max(peak, hypot(fft[2 * k].toDouble(), fft[2 * k + 1].toDouble()))
             // High notes carry less energy, so lift them a little.
             val db = 20 * log10(peak + 1e-3) + 10 * i / out.size
-            out[i] = ((db - 6) / 38).coerceIn(0.0, 1.0).toFloat()
+            val byEar = ((db - 6) / 38).coerceIn(0.0, 1.0)
+            val plain = 10.0.pow((db - 44) / 20).coerceIn(0.0, 1.0)
+            out[i] = (byEar + (plain - byEar) * linear).toFloat()
         }
     }
 

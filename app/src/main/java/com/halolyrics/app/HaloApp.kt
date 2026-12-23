@@ -51,6 +51,19 @@ val THEMES = listOf(
     solid("Brown", 0xff3a2417, 0xffff9d4d, 0xffffe9d3),
 )
 
+/** What the wake screen can do, one tip for each song. */
+enum class Tip(val text: String) {
+    PLAY("Tap the top half to pause or play"),
+    CLOCK("When the clock has faded, tap once to bring back the controls"),
+    SONG("Swipe sideways in the top half to change the song"),
+    LIKE("Double tap the top half to like the song"),
+    SKIP("Double tap the top left or right to jump 10 seconds"),
+    VOLUME("Swipe up or down in the top half for the volume"),
+    JUMP("Tap a lyric to jump to it"),
+    SCROLL("Swipe the lyrics to look around"),
+    CLOSE("Swipe up from the song name to close this screen"),
+}
+
 object Prefs {
     private lateinit var p: SharedPreferences
     fun init(c: Context) { p = c.getSharedPreferences("halo", Context.MODE_PRIVATE) }
@@ -74,6 +87,10 @@ object Prefs {
     var ringLines: Boolean
         get() = p.getBoolean("ringLines", false)
         set(v) = put { putBoolean("ringLines", v) }
+    /** How the ring's heights follow loudness: 0 for decibels, 1 for half and half, 2 for linear. */
+    var ringHeight: Int
+        get() = p.getInt("ringHeight", 1).coerceIn(0, 2)
+        set(v) = put { putInt("ringHeight", v) }
     var floating: Boolean
         get() = p.getBoolean("floating", false)
         set(v) = put { putBoolean("floating", v) }
@@ -84,6 +101,16 @@ object Prefs {
         get() = p.getInt("clock", 0).coerceIn(CLOCKS.indices)
         set(v) = put { putInt("clock", v) }
     val clock get() = CLOCKS[clockIndex]
+    /** Songs that still get a tip on the wake screen. Tips turn themselves off when it reaches 0. */
+    var tipsLeft: Int
+        get() = p.getInt("tipsLeft", TIP_SONGS)
+        set(v) = put { putInt("tipsLeft", v) }
+    fun nextTip(): Tip {
+        val i = p.getInt("tip", 0)
+        p.edit().putInt("tip", i + 1).putInt("tipsLeft", tipsLeft - 1).apply()
+        return Tip.entries[i % Tip.entries.size]
+    }
+    const val TIP_SONGS = 10
     var lockOffered: Boolean
         get() = p.getBoolean("lockOffered", false)
         set(v) { p.edit().putBoolean("lockOffered", v).apply() }
